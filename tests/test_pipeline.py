@@ -16,6 +16,7 @@ from src.evaluation import (
 )
 from src.human_retraining import CicloRetreinoHumano
 from src.knowledge_base import KnowledgeBase
+from src.live_agent import processar_e_aprender_automaticamente
 from src.main import RESOLUCOES_HUMANAS_EXEMPLO
 from src.modeling import treinar_e_afinar_modelos
 from src.monitor_engine import LogMonitorAI
@@ -189,3 +190,73 @@ def test_avaliacao_limiar_cv_e_xai_fiel_ao_modelo(ambiente_treino) -> None:
     stream = gerar_stream_producao()
     razoes = explicar_evento_local(stream[1], ambiente_treino["xai_info"], model=rf)
     assert any("pp no risco" in r for r in razoes)
+
+
+def test_aprendizagem_cumulativa_automatica_multi_ciclo(tmp_path: Path, ambiente_treino) -> None:
+    import joblib
+
+    kb = KnowledgeBase(tmp_path / "kb.json")
+    kb.reset_inicial()
+    queue_path = tmp_path / "unknown.jsonl"
+    audit_path = tmp_path / "audit.jsonl"
+    resolved_path = tmp_path / "resolved.csv"
+    model_path = tmp_path / "best_model.joblib"
+
+    monitor = LogMonitorAI(
+        model=ambiente_treino["treino_info"]["models"]["Random Forest"],
+        knowledge_base=kb,
+        xai_info=ambiente_treino["xai_info"],
+        limiar_decisao=0.30,
+        unknown_logs_path=queue_path,
+        audit_log_path=audit_path,
+    )
+    ctx = {
+        "monitor": monitor,
+        "kb": kb,
+        "df_historico": ambiente_treino["df"],
+        "rf_params": ambiente_treino["treino_info"]["best_params"]["Random Forest"],
+        "limiar": 0.30,
+    }
+
+    stream = gerar_stream_producao()
+    # Ciclo 1: erro inédito 512 aprendido automaticamente
+    res_512 = processar_e_aprender_automaticamente(
+        ctx,
+        stream[3],
+        resolucao_engenharia=RESOLUCOES_HUMANAS_EXEMPLO["512"],
+        model_path=model_path,
+        unknown_logs_path=queue_path,
+        human_resolved_path=resolved_path,
+    )
+    assert res_512["decisao"]["acao"] == "ESCALADO_HUMANO_LOG_GUARDADO"
+    assert res_512["retreino"]["aprovado_quality_gate"] is True
+
+    # Ciclo 2: erro inédito 707 aprendido cumulativamente preservando o 512
+    ev_707 = dict(stream[3])
+    ev_707["evento_id"] = "LIVE-707-TEST"
+    ev_707["codigo_log"] = "707"
+    res_707 = processar_e_aprender_automaticamente(
+        ctx,
+        ev_707,
+        auto_ensinar=True,
+        model_path=model_path,
+        unknown_logs_path=queue_path,
+        human_resolved_path=resolved_path,
+    )
+    assert res_707["decisao"]["acao"] == "ESCALADO_HUMANO_LOG_GUARDADO"
+    assert res_707["retreino"]["n_registos_humanos_total"] == 38
+    assert kb.erro_conhecido("512") and kb.erro_conhecido("707")
+
+    # Simula novo arranque carregando modelo + KB persistidos do disco
+    modelo_recarregado = joblib.load(model_path)
+    kb_recarregada = KnowledgeBase(tmp_path / "kb.json")
+    monitor_novo = LogMonitorAI(
+        model=modelo_recarregado,
+        knowledge_base=kb_recarregada,
+        xai_info=ambiente_treino["xai_info"],
+        limiar_decisao=0.30,
+        unknown_logs_path=queue_path,
+        audit_log_path=audit_path,
+    )
+    assert monitor_novo.processar_evento(stream[3])["acao"] == "SOLUCAO_ENVIADA_UTILIZADOR_FINAL"
+    assert monitor_novo.processar_evento(ev_707)["acao"] == "SOLUCAO_ENVIADA_UTILIZADOR_FINAL"

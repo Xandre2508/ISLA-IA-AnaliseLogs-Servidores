@@ -53,10 +53,11 @@ ISLA-IA-AnaliseLogs-Servidores/
 │   ├── evaluation.py                # Métricas CV/Teste, threshold tuning, análise de erros, XAI e figuras
 │   ├── knowledge_base.py            # Gestão CRUD da Base de Conhecimento
 │   ├── monitor_engine.py            # Motor contínuo de análise e notificação ao utilizador final
-│   ├── human_retraining.py          # Ciclo HITL anti-poisoning e retreinamento com Quality Gate
+│   ├── human_retraining.py          # Ciclo HITL anti-poisoning e retreinamento cumulativo com Quality Gate
+│   ├── live_agent.py                # Consola contínua interativa/CLI com aprendizagem automática HITL
 │   └── main.py                      # Orquestrador CLI completo do ciclo CRISP-DM
 ├── tests/
-│   └── test_pipeline.py             # Suite de 12 testes automatizados (pytest)
+│   └── test_pipeline.py             # Suite de 13 testes automatizados (pytest)
 ├── LICENSE                          # Licença MIT
 ├── pyproject.toml                   # Configuração pytest
 └── requirements.txt                 # Dependências Python
@@ -95,11 +96,14 @@ cd ISLA-IA-AnaliseLogs-Servidores
 # Se já tiver um ambiente .venv em Python 3.12 configurado:
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-# Executar a suíte de 12 testes unitários e de integração
+# Executar a suíte de 13 testes unitários e de integração
 .\.venv\Scripts\python.exe -m pytest -v
 
 # Executar todo o pipeline CRISP-DM, afinação, análise de erros, XAI, monitor contínuo e retreinamento HITL
 .\.venv\Scripts\python.exe -m src.main
+
+# Consola contínua / demo ao vivo (encaminha erros inéditos para engenharia e aprende automaticamente)
+.\.venv\Scripts\python.exe -m src.live_agent
 ```
 
 ### Instalação e Execução (Linux / macOS)

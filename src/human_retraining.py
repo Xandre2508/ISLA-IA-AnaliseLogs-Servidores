@@ -127,6 +127,7 @@ class CicloRetreinoHumano:
         resolucoes_humanas: dict[str, dict[str, Any]],
         best_rf_params: dict[str, Any],
         seed: int = RANDOM_SEED,
+        reset_historico_resolvidos: bool = False,
     ) -> dict[str, Any]:
         """Executa o fluxo completo de análise humana, atualização da KB e retreinamento."""
         pendentes = self.ler_fila_pendentes()
@@ -135,10 +136,12 @@ class CicloRetreinoHumano:
 
         novos_registos: list[dict[str, Any]] = []
         codigos_aprendidos: list[str] = []
+        pendentes_restantes: list[dict[str, Any]] = []
 
         for reg in pendentes:
             cod = str(reg["codigo_log"])
             if cod not in resolucoes_humanas:
+                pendentes_restantes.append(reg)
                 continue
 
             res = resolucoes_humanas[cod]
@@ -181,17 +184,42 @@ class CicloRetreinoHumano:
                     self.validar_registo_contra_envenenamento(var)
                     novos_registos.append(var)
 
+        if not novos_registos:
+            raise RuntimeError("Nenhuma das ocorrências pendentes corresponde às resoluções fornecidas.")
+
         df_novos = pd.DataFrame(novos_registos)
         self.human_resolved_path.parent.mkdir(parents=True, exist_ok=True)
-        df_novos.to_csv(self.human_resolved_path, index=False)
+        if not reset_historico_resolvidos and self.human_resolved_path.exists() and self.human_resolved_path.stat().st_size > 0:
+            df_prev = pd.read_csv(self.human_resolved_path, dtype={"codigo_log": str})
+            df_resolvidos_total = pd.concat([df_prev, df_novos], ignore_index=True).drop_duplicates(
+                subset=["evento_id"], keep="last"
+            )
+        else:
+            df_prev = pd.DataFrame(columns=df_novos.columns)
+            df_resolvidos_total = df_novos
 
-        # Combina dataset histórico com novos dados validados
+        df_resolvidos_total.to_csv(self.human_resolved_path, index=False)
+
+        # Combina dataset histórico com todos os dados humanos validados acumulados
+        partes_antes = [
+            df_historico[FEATURE_COLUMNS + [TARGET_COLUMN]].assign(
+                codigo_log=lambda d: d["codigo_log"].astype(str)
+            )
+        ]
+        if len(df_prev) > 0:
+            partes_antes.append(
+                df_prev[FEATURE_COLUMNS + [TARGET_COLUMN]].assign(
+                    codigo_log=lambda d: d["codigo_log"].astype(str)
+                )
+            )
+        df_antes = pd.concat(partes_antes, ignore_index=True)
+
         df_expandido = pd.concat(
             [
                 df_historico[FEATURE_COLUMNS + [TARGET_COLUMN]].assign(
                     codigo_log=lambda d: d["codigo_log"].astype(str)
                 ),
-                df_novos[FEATURE_COLUMNS + [TARGET_COLUMN]].assign(
+                df_resolvidos_total[FEATURE_COLUMNS + [TARGET_COLUMN]].assign(
                     codigo_log=lambda d: d["codigo_log"].astype(str)
                 ),
             ],
@@ -203,10 +231,10 @@ class CicloRetreinoHumano:
         rf_params_clean = {k.replace("clf__", ""): v for k, v in best_rf_params.items()}
 
         modelo_anterior = criar_pipeline_random_forest(seed=seed, **rf_params_clean)
-        X_hist = df_historico[FEATURE_COLUMNS].assign(codigo_log=lambda d: d["codigo_log"].astype(str))
-        y_hist = df_historico[TARGET_COLUMN].astype(int)
-        cv_antes = cross_validate(modelo_anterior, X_hist, y_hist, cv=cv, scoring=SCORING_METRICS, n_jobs=1)
-        modelo_anterior.fit(X_hist, y_hist)
+        X_antes = df_antes[FEATURE_COLUMNS]
+        y_antes = df_antes[TARGET_COLUMN].astype(int)
+        cv_antes = cross_validate(modelo_anterior, X_antes, y_antes, cv=cv, scoring=SCORING_METRICS, n_jobs=1)
+        modelo_anterior.fit(X_antes, y_antes)
 
         modelo_novo = criar_pipeline_random_forest(seed=seed, **rf_params_clean)
         X_exp = df_expandido[FEATURE_COLUMNS]
@@ -232,19 +260,23 @@ class CicloRetreinoHumano:
             cv=cv,
             n_jobs=1,
         )
-        n_hist = len(df_historico)
-        oof_novos = oof_preds_exp[n_hist:]
+        n_antes = len(df_expandido) - len(df_novos)
+        oof_novos = oof_preds_exp[-len(df_novos):] if n_antes >= 0 else oof_preds_exp
         y_novos_eval = df_novos[TARGET_COLUMN].astype(int)
         recall_novos_depois = float(recall_score(y_novos_eval, oof_novos, zero_division=0))
         f1_novos_depois = float(f1_score(y_novos_eval, oof_novos, zero_division=0))
 
-        # Limpa fila após processamento completo
+        # Atualiza fila mantendo apenas eventuais pendentes ainda sem resolução
         if aprovado_quality_gate and self.unknown_logs_path.exists():
-            self.unknown_logs_path.write_text("", encoding="utf-8")
+            conteudo_restante = "".join(
+                json.dumps(r, ensure_ascii=False) + "\n" for r in pendentes_restantes
+            )
+            self.unknown_logs_path.write_text(conteudo_restante, encoding="utf-8")
 
         return {
-            "n_logs_pendentes_processados": len(pendentes),
+            "n_logs_pendentes_processados": len(pendentes) - len(pendentes_restantes),
             "n_registos_adicionados_treino": len(df_novos),
+            "n_registos_humanos_total": len(df_resolvidos_total),
             "codigos_aprendidos": sorted(set(codigos_aprendidos)),
             "sha256_human_resolved": calcular_sha256(self.human_resolved_path),
             "recall_cv_antes": round(recall_antes, 4),
