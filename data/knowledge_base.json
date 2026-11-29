@@ -1,0 +1,72 @@
+{
+  "204": {
+    "codigo_log": "204",
+    "titulo": "Fuga de Memória no Agente de Atualização (Memory Leak)",
+    "severidade": "ALTA",
+    "causa_raiz": "Acumulação progressiva de objetos em cache não libertados pelo patch-agent após atualização.",
+    "mensagem_utilizador_final": "Detetámos um consumo excessivo de memória associado ao erro conhecido 204. Para resolver de imediato e evitar a paragem da sua estação de trabalho, siga os passos abaixo.",
+    "passos_solucao": [
+      "1. Guardar os ficheiros abertos para evitar perda de trabalho.",
+      "2. Executar a limpeza da cache temporária do agente de atualização (`sudo systemctl restart patch-agent` ou script de manutenção rápida).",
+      "3. Caso a utilização de RAM permaneça acima de 85% após 2 minutos, ativar o rollback automático da última atualização."
+    ],
+    "origem": "historico_inicial",
+    "data_aprendizagem": "2026-11-11T10:00:00Z"
+  },
+  "307": {
+    "codigo_log": "307",
+    "titulo": "Timeout de Ligação ao Pool de Base de Dados / Gateway",
+    "severidade": "MEDIA-ALTA",
+    "causa_raiz": "Esgotamento do pool de ligações TCP/SQL ou resolução DNS intermitente após reinício de serviço.",
+    "mensagem_utilizador_final": "O seu sistema está a ser afetado por um erro conhecido de ligação (Código 307 - Timeout de Rede/BD). Aplique os procedimentos indicados para restabelecer o serviço de forma segura.",
+    "passos_solucao": [
+      "1. Verificar se a ligação VPN corporativa e a rede interna estão ativas.",
+      "2. Renovar a cache DNS e reiniciar a sessão da aplicação cliente.",
+      "3. Aguardar 30 segundos pelo reestabelecimento automático do pool; não submeter pedidos duplicados durante esse intervalo."
+    ],
+    "origem": "historico_inicial",
+    "data_aprendizagem": "2026-11-11T10:00:00Z"
+  },
+  "409": {
+    "codigo_log": "409",
+    "titulo": "Conflito de Bloqueio (Deadlock) entre Processos de Sincronização",
+    "severidade": "ALTA",
+    "causa_raiz": "Duas instâncias concorrentes do serviço de sincronização tentaram escrever em simultâneo no mesmo ficheiro de estado.",
+    "mensagem_utilizador_final": "Identificámos um conflito conhecido entre processos de sincronização (Código 409 - Deadlock). Siga as instruções abaixo para desbloquear a sua aplicação.",
+    "passos_solucao": [
+      "1. Fechar as janelas pendentes do sincronizador local para libertar o ficheiro de lock.",
+      "2. Aguardar 15 segundos e executar 'Sincronizar Novamente' no painel de utilizador.",
+      "3. Confirmar no indicador de estado que a fila de sincronização voltou a verde."
+    ],
+    "origem": "historico_inicial",
+    "data_aprendizagem": "2026-11-11T10:00:00Z"
+  },
+  "512": {
+    "codigo_log": "512",
+    "titulo": "Falha de Handshake TLS / Certificado Expirado na API Interna",
+    "severidade": "CRÍTICA",
+    "causa_raiz": "Certificado mTLS do serviço interno expirou após rotação automática incompleta.",
+    "mensagem_utilizador_final": "Identificámos uma falha de segurança/certificado TLS (Código 512) aprendida recentemente pela nossa equipa técnica. Siga estes passos para restabelecer o acesso:",
+    "passos_solucao": [
+      "1. Executar 'Atualizar Certificados Corporativos' no cliente ou reiniciar a sessão VPN.",
+      "2. Limpar a cache de tokens de autenticação da aplicação.",
+      "3. Caso o erro persista após 1 minuto, reabrir a aplicação em modo de sincronização segura."
+    ],
+    "origem": "analise_humana_hitl",
+    "data_aprendizagem": "2026-11-29T11:59:31.082432Z"
+  },
+  "618": {
+    "codigo_log": "618",
+    "titulo": "Saturação Crítica de Fila de Escrita em Disco NVMe",
+    "severidade": "ALTA",
+    "causa_raiz": "Operações concorrentes de indexação e backup noturno saturaram o barramento I/O.",
+    "mensagem_utilizador_final": "Detetámos um bloqueio de escrita em disco (Código 618), agora já catalogado no nosso sistema. Aplique as instruções abaixo para evitar lentidão ou falhas:",
+    "passos_solucao": [
+      "1. Pausar temporariamente transferências ou exportações de ficheiros pesados.",
+      "2. Aguardar 60 segundos pela conclusão automática da fila de I/O.",
+      "3. Validar que o estado do armazenamento regressou ao normal antes de gravar novos relatórios."
+    ],
+    "origem": "analise_humana_hitl",
+    "data_aprendizagem": "2026-11-29T11:59:31.084425Z"
+  }
+}

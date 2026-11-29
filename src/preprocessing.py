@@ -1,0 +1,117 @@
+"""Módulo de auditoria, preparação de dados e construção de pipelines sem fuga de informação.
+
+Responsabilidades:
+- Validação de integridade, valores nulos, tipos, intervalos e hash SHA-256 (segurança).
+- Divisão estratificada Treino/Teste (80%/20%) preservando a proporção de falhas.
+- Construção de `ColumnTransformer` com `StandardScaler` para atributos numéricos
+  e `OneHotEncoder(handle_unknown="ignore")` para `codigo_log`, permitindo ao
+  sistema lidar com códigos de erro inéditos em produção sem falhar.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+from config.settings import (
+    CATEGORICAL_FEATURES,
+    FEATURE_COLUMNS,
+    NUMERIC_FEATURES,
+    RANDOM_SEED,
+    TARGET_COLUMN,
+    TEST_SIZE,
+)
+
+
+def calcular_sha256(file_path: Path) -> str:
+    """Calcula a assinatura criptográfica SHA-256 de um ficheiro de dados."""
+    digest = hashlib.sha256()
+    with file_path.open("rb") as f:
+        for chunk in iter(lambda: f.read(8192), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def auditar_dataset(df: pd.DataFrame, source_path: Path | None = None) -> dict[str, Any]:
+    """Executa uma auditoria de qualidade e governança ao dataset de logs."""
+    missing_cols = [c for c in FEATURE_COLUMNS + [TARGET_COLUMN] if c not in df.columns]
+    if missing_cols:
+        raise ValueError(f"Colunas obrigatórias em falta no dataset: {missing_cols}")
+
+    n_registos = int(len(df))
+    n_nulos = int(df[FEATURE_COLUMNS + [TARGET_COLUMN]].isna().sum().sum())
+    n_duplicados_features = int(df.duplicated(subset=FEATURE_COLUMNS).sum())
+
+    dist_classes = df[TARGET_COLUMN].value_counts().sort_index().to_dict()
+    proporcao_falhas = float(df[TARGET_COLUMN].mean())
+
+    estatisticas = {
+        "n_registos": n_registos,
+        "n_nulos": n_nulos,
+        "n_duplicados_features": n_duplicados_features,
+        "distribuicao_classes": {str(k): int(v) for k, v in dist_classes.items()},
+        "proporcao_falhas": round(proporcao_falhas, 4),
+        "codigos_log_distintos": sorted(df["codigo_log"].astype(str).unique().tolist()),
+        "ram_min_max": [
+            float(df["utilizacao_ram"].min()),
+            float(df["utilizacao_ram"].max()),
+        ],
+        "cpu_min_max": [
+            float(df["carga_cpu"].min()),
+            float(df["carga_cpu"].max()),
+        ],
+        "warnings_min_max": [
+            int(df["freq_warnings_logs"].min()),
+            int(df["freq_warnings_logs"].max()),
+        ],
+        "sha256": calcular_sha256(source_path) if source_path and source_path.exists() else None,
+    }
+    return estatisticas
+
+
+def carregar_e_dividir_dados(
+    csv_path: Path,
+    test_size: float = TEST_SIZE,
+    seed: int = RANDOM_SEED,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series, pd.DataFrame]:
+    """Carrega o CSV, normaliza tipos e efetua divisão estratificada 80/20."""
+    df = pd.read_csv(csv_path, dtype={"codigo_log": str})
+    df["codigo_log"] = df["codigo_log"].astype(str)
+
+    X = df[FEATURE_COLUMNS].copy()
+    y = df[TARGET_COLUMN].astype(int).copy()
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X,
+        y,
+        test_size=test_size,
+        random_state=seed,
+        stratify=y,
+    )
+    return X_train, X_test, y_train, y_test, df
+
+
+def criar_preprocessador(scale_numeric: bool = True) -> ColumnTransformer:
+    """Cria o ColumnTransformer hermético (sem data leakage).
+
+    - Variáveis numéricas: StandardScaler (quando `scale_numeric=True`) ou passthrough.
+    - Variável categórica `codigo_log`: OneHotEncoder(handle_unknown="ignore")
+      para codificar corretamente os códigos de erro sem assumir ordem numérica
+      e permitir lidar com códigos inéditos durante monitorização contínua.
+    """
+    num_transformer = StandardScaler() if scale_numeric else "passthrough"
+    cat_transformer = OneHotEncoder(handle_unknown="ignore", sparse_output=False)
+
+    return ColumnTransformer(
+        transformers=[
+            ("num", num_transformer, NUMERIC_FEATURES),
+            ("cat", cat_transformer, CATEGORICAL_FEATURES),
+        ],
+        remainder="drop",
+    )

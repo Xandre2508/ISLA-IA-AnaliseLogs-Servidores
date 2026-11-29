@@ -1,0 +1,673 @@
+{
+  "auditoria_dataset": {
+    "n_registos": 1500,
+    "n_nulos": 0,
+    "n_duplicados_features": 0,
+    "distribuicao_classes": {
+      "0": 1174,
+      "1": 326
+    },
+    "proporcao_falhas": 0.2173,
+    "codigos_log_distintos": [
+      "100",
+      "204",
+      "307",
+      "409",
+      "999"
+    ],
+    "ram_min_max": [
+      20.0,
+      99.5
+    ],
+    "cpu_min_max": [
+      10.0,
+      99.5
+    ],
+    "warnings_min_max": [
+      0,
+      21
+    ],
+    "sha256": "828e647977e974203482ec2709faf935296049f82eb588a17f8f5c4b82d039d5"
+  },
+  "melhores_hiperparametros": {
+    "Regressão Logística": {
+      "clf__C": 5.0,
+      "clf__class_weight": null
+    },
+    "Random Forest": {
+      "clf__class_weight": null,
+      "clf__max_depth": 8,
+      "clf__min_samples_leaf": 3,
+      "clf__min_samples_split": 4,
+      "clf__n_estimators": 120
+    }
+  },
+  "validacao_cruzada_5fold": {
+    "Baseline (Dummy)": {
+      "cv_accuracy_mean": 0.6875,
+      "cv_accuracy_std": 0.013437096247164264,
+      "train_accuracy_mean": 0.6589583333333333,
+      "train_accuracy_std": 0.009673488971869903,
+      "cv_precision_mean": 0.2625,
+      "cv_precision_std": 0.03118047822311618,
+      "train_precision_mean": 0.218957345971564,
+      "train_precision_std": 0.02106740357430605,
+      "cv_recall_mean": 0.24150943396226415,
+      "cv_recall_std": 0.029666055061230743,
+      "train_recall_mean": 0.2213056680161943,
+      "train_recall_std": 0.021770049086375608,
+      "cv_f1_mean": 0.25156435643564357,
+      "cv_f1_std": 0.030407899128013966,
+      "train_f1_mean": 0.2201250142061598,
+      "train_f1_std": 0.021415238911880522,
+      "cv_f2_mean": 0.2454326923076923,
+      "cv_f2_std": 0.029959243688041717,
+      "train_f2_mean": 0.2208318338200456,
+      "train_f2_std": 0.021627276666968218,
+      "cv_roc_auc_mean": 0.5265005356180646,
+      "cv_roc_auc_std": 0.018929883332044962,
+      "train_roc_auc_mean": 0.5009600839160213,
+      "train_roc_auc_std": 0.013899253067380738,
+      "overfitting_gap_f1": -0.0314,
+      "overfitting_gap_acc": -0.0285
+    },
+    "Regressão Logística": {
+      "cv_accuracy_mean": 0.9041666666666666,
+      "cv_accuracy_std": 0.011180339887498942,
+      "train_accuracy_mean": 0.9056249999999999,
+      "train_accuracy_std": 0.003644344934278333,
+      "cv_precision_mean": 0.7961346801346803,
+      "cv_precision_std": 0.036134522011924824,
+      "train_precision_mean": 0.8007387041669703,
+      "train_precision_std": 0.01120677767638729,
+      "cv_recall_mean": 0.754499274310595,
+      "cv_recall_std": 0.053094781517286777,
+      "train_recall_mean": 0.7538185498711815,
+      "train_recall_std": 0.009229346364395059,
+      "cv_f1_mean": 0.7732843508061765,
+      "cv_f1_std": 0.030992027510705587,
+      "train_f1_mean": 0.7765220653466791,
+      "train_f1_std": 0.00817419564062767,
+      "cv_f2_mean": 0.7615789195488991,
+      "cv_f2_std": 0.04313287988714749,
+      "train_f2_mean": 0.7627282219501728,
+      "train_f2_std": 0.008395612303219857,
+      "cv_roc_auc_mean": 0.9300571196579179,
+      "cv_roc_auc_std": 0.016380501700441016,
+      "train_roc_auc_mean": 0.9333058635476089,
+      "train_roc_auc_std": 0.0036248672085620755,
+      "overfitting_gap_f1": 0.0032,
+      "overfitting_gap_acc": 0.0015
+    },
+    "Random Forest": {
+      "cv_accuracy_mean": 0.925,
+      "cv_accuracy_std": 0.009501461875826156,
+      "train_accuracy_mean": 0.9502083333333333,
+      "train_accuracy_std": 0.002667968432263714,
+      "cv_precision_mean": 0.8527812156322794,
+      "cv_precision_std": 0.05044260332561986,
+      "train_precision_mean": 0.9189051000745877,
+      "train_precision_std": 0.006991375097082895,
+      "cv_recall_mean": 0.7968069666182874,
+      "cv_recall_std": 0.0319097109810169,
+      "train_recall_mean": 0.845771991166728,
+      "train_recall_std": 0.011674044874475325,
+      "cv_f1_mean": 0.822365002579172,
+      "cv_f1_std": 0.02017452745657014,
+      "train_f1_mean": 0.8807649012763124,
+      "train_f1_std": 0.006872882305628837,
+      "cv_f2_mean": 0.8065300233642088,
+      "cv_f2_std": 0.02317187665257277,
+      "train_f2_mean": 0.8594177995834332,
+      "train_f2_std": 0.009638703179709648,
+      "cv_roc_auc_mean": 0.9483904644131462,
+      "cv_roc_auc_std": 0.00716544545998002,
+      "train_roc_auc_mean": 0.9914981349857654,
+      "train_roc_auc_std": 0.0006646025689683122,
+      "overfitting_gap_f1": 0.0584,
+      "overfitting_gap_acc": 0.0252
+    }
+  },
+  "overfitting_rf_sem_restricoes": {
+    "cv_accuracy_mean": 0.9183333333333333,
+    "train_accuracy_mean": 1.0,
+    "cv_f1_mean": 0.8078948729797737,
+    "train_f1_mean": 1.0,
+    "overfitting_gap_f1": 0.1921,
+    "overfitting_gap_acc": 0.0817
+  },
+  "teste_isolado_20pct": {
+    "Baseline (Dummy)": {
+      "accuracy": 0.6866666666666666,
+      "precision": 0.2835820895522388,
+      "recall": 0.2923076923076923,
+      "f1": 0.2878787878787879,
+      "roc_auc": 0.5440261865793781,
+      "pr_auc": 0.2362265595101416,
+      "tp": 19,
+      "fn": 46,
+      "fp": 48,
+      "tn": 187
+    },
+    "Regressão Logística": {
+      "accuracy": 0.9033333333333333,
+      "precision": 0.8214285714285714,
+      "recall": 0.7076923076923077,
+      "f1": 0.7603305785123967,
+      "roc_auc": 0.9562684124386251,
+      "pr_auc": 0.894263420930776,
+      "tp": 46,
+      "fn": 19,
+      "fp": 10,
+      "tn": 225
+    },
+    "Random Forest": {
+      "accuracy": 0.9333333333333333,
+      "precision": 0.9245283018867925,
+      "recall": 0.7538461538461538,
+      "f1": 0.8305084745762712,
+      "roc_auc": 0.9661538461538463,
+      "pr_auc": 0.9171358181003825,
+      "tp": 49,
+      "fn": 16,
+      "fp": 4,
+      "tn": 231
+    }
+  },
+  "otimizacao_limiar_cv": {
+    "melhor_limiar_f2": 0.3,
+    "melhor_f2": 0.8296,
+    "varredura": [
+      {
+        "limiar": 0.3,
+        "precision": 0.7551,
+        "recall": 0.8506,
+        "f1": 0.8,
+        "f2_prioridade_recall": 0.8296
+      },
+      {
+        "limiar": 0.35,
+        "precision": 0.7778,
+        "recall": 0.8314,
+        "f1": 0.8037,
+        "f2_prioridade_recall": 0.8201
+      },
+      {
+        "limiar": 0.4,
+        "precision": 0.803,
+        "recall": 0.8276,
+        "f1": 0.8151,
+        "f2_prioridade_recall": 0.8225
+      },
+      {
+        "limiar": 0.45,
+        "precision": 0.8281,
+        "recall": 0.8123,
+        "f1": 0.8201,
+        "f2_prioridade_recall": 0.8154
+      },
+      {
+        "limiar": 0.5,
+        "precision": 0.849,
+        "recall": 0.7969,
+        "f1": 0.8221,
+        "f2_prioridade_recall": 0.8068
+      },
+      {
+        "limiar": 0.55,
+        "precision": 0.8658,
+        "recall": 0.7663,
+        "f1": 0.813,
+        "f2_prioridade_recall": 0.7843
+      },
+      {
+        "limiar": 0.6,
+        "precision": 0.8784,
+        "recall": 0.7471,
+        "f1": 0.8075,
+        "f2_prioridade_recall": 0.7701
+      },
+      {
+        "limiar": 0.65,
+        "precision": 0.9024,
+        "recall": 0.7088,
+        "f1": 0.794,
+        "f2_prioridade_recall": 0.7406
+      },
+      {
+        "limiar": 0.7,
+        "precision": 0.9026,
+        "recall": 0.6743,
+        "f1": 0.7719,
+        "f2_prioridade_recall": 0.7103
+      }
+    ]
+  },
+  "analise_erros": {
+    "Regressão Logística": {
+      "total_teste": 300,
+      "n_fn": 19,
+      "n_fp": 10,
+      "fn_media_ram": 71.62,
+      "fn_media_cpu": 57.51,
+      "fn_media_warnings": 8.32,
+      "fn_por_codigo": {
+        "409": 5,
+        "100": 5,
+        "204": 5,
+        "999": 2,
+        "307": 2
+      },
+      "fp_media_ram": 77.0,
+      "fp_media_cpu": 68.76,
+      "fp_media_warnings": 8.2,
+      "fp_por_codigo": {
+        "204": 4,
+        "307": 4,
+        "409": 2
+      },
+      "exemplos_fn": [
+        {
+          "hora_atualizacao": 1,
+          "dia_semana": 2,
+          "utilizacao_ram": 57.7,
+          "carga_cpu": 84.8,
+          "freq_warnings_logs": 17,
+          "codigo_log": "999",
+          "real": 1,
+          "previsto": 0,
+          "prob_falha": 0.443
+        },
+        {
+          "hora_atualizacao": 16,
+          "dia_semana": 1,
+          "utilizacao_ram": 60.4,
+          "carga_cpu": 77.0,
+          "freq_warnings_logs": 16,
+          "codigo_log": "307",
+          "real": 1,
+          "previsto": 0,
+          "prob_falha": 0.4926
+        },
+        {
+          "hora_atualizacao": 23,
+          "dia_semana": 2,
+          "utilizacao_ram": 80.7,
+          "carga_cpu": 38.6,
+          "freq_warnings_logs": 9,
+          "codigo_log": "409",
+          "real": 1,
+          "previsto": 0,
+          "prob_falha": 0.4359
+        }
+      ],
+      "exemplos_fp": [
+        {
+          "hora_atualizacao": 18,
+          "dia_semana": 6,
+          "utilizacao_ram": 90.2,
+          "carga_cpu": 30.6,
+          "freq_warnings_logs": 7,
+          "codigo_log": "204",
+          "real": 0,
+          "previsto": 1,
+          "prob_falha": 0.6306
+        },
+        {
+          "hora_atualizacao": 21,
+          "dia_semana": 1,
+          "utilizacao_ram": 84.4,
+          "carga_cpu": 58.2,
+          "freq_warnings_logs": 4,
+          "codigo_log": "204",
+          "real": 0,
+          "previsto": 1,
+          "prob_falha": 0.5307
+        },
+        {
+          "hora_atualizacao": 7,
+          "dia_semana": 5,
+          "utilizacao_ram": 68.4,
+          "carga_cpu": 70.2,
+          "freq_warnings_logs": 14,
+          "codigo_log": "307",
+          "real": 0,
+          "previsto": 1,
+          "prob_falha": 0.6024
+        }
+      ]
+    },
+    "Random Forest": {
+      "total_teste": 300,
+      "n_fn": 16,
+      "n_fp": 4,
+      "fn_media_ram": 68.67,
+      "fn_media_cpu": 67.14,
+      "fn_media_warnings": 8.75,
+      "fn_por_codigo": {
+        "100": 5,
+        "307": 4,
+        "409": 3,
+        "204": 3,
+        "999": 1
+      },
+      "fp_media_ram": 83.1,
+      "fp_media_cpu": 64.28,
+      "fp_media_warnings": 5.75,
+      "fp_por_codigo": {
+        "204": 2,
+        "100": 1,
+        "409": 1
+      },
+      "exemplos_fn": [
+        {
+          "hora_atualizacao": 1,
+          "dia_semana": 2,
+          "utilizacao_ram": 57.7,
+          "carga_cpu": 84.8,
+          "freq_warnings_logs": 17,
+          "codigo_log": "999",
+          "real": 1,
+          "previsto": 0,
+          "prob_falha": 0.2031
+        },
+        {
+          "hora_atualizacao": 16,
+          "dia_semana": 1,
+          "utilizacao_ram": 60.4,
+          "carga_cpu": 77.0,
+          "freq_warnings_logs": 16,
+          "codigo_log": "307",
+          "real": 1,
+          "previsto": 0,
+          "prob_falha": 0.2981
+        },
+        {
+          "hora_atualizacao": 5,
+          "dia_semana": 3,
+          "utilizacao_ram": 90.1,
+          "carga_cpu": 32.9,
+          "freq_warnings_logs": 5,
+          "codigo_log": "100",
+          "real": 1,
+          "previsto": 0,
+          "prob_falha": 0.1706
+        }
+      ],
+      "exemplos_fp": [
+        {
+          "hora_atualizacao": 18,
+          "dia_semana": 6,
+          "utilizacao_ram": 90.2,
+          "carga_cpu": 30.6,
+          "freq_warnings_logs": 7,
+          "codigo_log": "204",
+          "real": 0,
+          "previsto": 1,
+          "prob_falha": 0.6688
+        },
+        {
+          "hora_atualizacao": 0,
+          "dia_semana": 2,
+          "utilizacao_ram": 89.1,
+          "carga_cpu": 70.9,
+          "freq_warnings_logs": 3,
+          "codigo_log": "100",
+          "real": 0,
+          "previsto": 1,
+          "prob_falha": 0.577
+        },
+        {
+          "hora_atualizacao": 14,
+          "dia_semana": 1,
+          "utilizacao_ram": 75.0,
+          "carga_cpu": 90.3,
+          "freq_warnings_logs": 4,
+          "codigo_log": "204",
+          "real": 0,
+          "previsto": 1,
+          "prob_falha": 0.5141
+        }
+      ]
+    }
+  },
+  "xai": {
+    "permutation_importance": [
+      {
+        "atributo": "utilizacao_ram",
+        "perm_mean": 0.4600375653487788,
+        "perm_std": 0.06266631452900565
+      },
+      {
+        "atributo": "codigo_log",
+        "perm_mean": 0.23859382121195388,
+        "perm_std": 0.03887816427955627
+      },
+      {
+        "atributo": "freq_warnings_logs",
+        "perm_mean": 0.2348339392707927,
+        "perm_std": 0.03951475691382623
+      },
+      {
+        "atributo": "carga_cpu",
+        "perm_mean": 0.02129370498015415,
+        "perm_std": 0.012905606837359626
+      },
+      {
+        "atributo": "hora_atualizacao",
+        "perm_mean": -0.0018100825727944414,
+        "perm_std": 0.006209444956795694
+      },
+      {
+        "atributo": "dia_semana",
+        "perm_mean": -0.002839345212226574,
+        "perm_std": 0.0034774734867847592
+      }
+    ],
+    "gini_importance": [
+      {
+        "atributo": "utilizacao_ram",
+        "gini_importance": 0.3957871800925364
+      },
+      {
+        "atributo": "codigo_log",
+        "gini_importance": 0.25034660065146913
+      },
+      {
+        "atributo": "freq_warnings_logs",
+        "gini_importance": 0.17439650383068725
+      },
+      {
+        "atributo": "carga_cpu",
+        "gini_importance": 0.10813465327972928
+      },
+      {
+        "atributo": "hora_atualizacao",
+        "gini_importance": 0.045194095857549604
+      },
+      {
+        "atributo": "dia_semana",
+        "gini_importance": 0.026140966288028367
+      }
+    ],
+    "logistic_coefficients": [
+      {
+        "feature": "utilizacao_ram",
+        "coeficiente": 1.9008,
+        "odds_ratio": 6.691
+      },
+      {
+        "feature": "codigo_log_100",
+        "coeficiente": -1.424,
+        "odds_ratio": 0.2408
+      },
+      {
+        "feature": "freq_warnings_logs",
+        "coeficiente": 0.6147,
+        "odds_ratio": 1.849
+      },
+      {
+        "feature": "carga_cpu",
+        "coeficiente": 0.6037,
+        "odds_ratio": 1.8288
+      },
+      {
+        "feature": "codigo_log_999",
+        "coeficiente": -0.4518,
+        "odds_ratio": 0.6365
+      },
+      {
+        "feature": "codigo_log_204",
+        "coeficiente": 0.1237,
+        "odds_ratio": 1.1316
+      },
+      {
+        "feature": "codigo_log_409",
+        "coeficiente": -0.112,
+        "odds_ratio": 0.894
+      },
+      {
+        "feature": "codigo_log_307",
+        "coeficiente": -0.0683,
+        "odds_ratio": 0.9339
+      },
+      {
+        "feature": "dia_semana",
+        "coeficiente": 0.0604,
+        "odds_ratio": 1.0623
+      },
+      {
+        "feature": "hora_atualizacao",
+        "coeficiente": -0.0156,
+        "odds_ratio": 0.9845
+      }
+    ]
+  },
+  "decisoes_monitor_fase1": [
+    {
+      "evento_id": "LIVE-2026-101",
+      "codigo_log": "100",
+      "prob_falha": 0.0199,
+      "acao": "OPERACAO_NORMAL_MONITORIZADA",
+      "notificacao_utilizador_final": null,
+      "notificacao_equipa_humana": null,
+      "explicacao_xai": [
+        "Perfil combinado de telemetria dentro dos limites (principal peso global: utilizacao_ram)"
+      ]
+    },
+    {
+      "evento_id": "LIVE-2026-102",
+      "codigo_log": "204",
+      "prob_falha": 0.9497,
+      "acao": "SOLUCAO_ENVIADA_UTILIZADOR_FINAL",
+      "titulo_erro": "Fuga de Memória no Agente de Atualização (Memory Leak)",
+      "notificacao_utilizador_final": "[LogSentinel IA -> bruno.costa@empresa.pt] Detetámos um consumo excessivo de memória associado ao erro conhecido 204. Para resolver de imediato e evitar a paragem da sua estação de trabalho, siga os passos abaixo.\nDiagnóstico (Fuga de Memória no Agente de Atualização (Memory Leak) | Confiança IA: 95.0%):\n- Fatores detetados: Utilização de RAM crítica (91.4%); Pico anómalo de warnings (15 avisos/15min); Sobrecarga de CPU (78.6%); Janela fora de horário laboral (02h00); Código de evento de falha/anomalia (204)\nSolução recomendada:\n1. Guardar os ficheiros abertos para evitar perda de trabalho.\n2. Executar a limpeza da cache temporária do agente de atualização (`sudo systemctl restart patch-agent` ou script de manutenção rápida).\n3. Caso a utilização de RAM permaneça acima de 85% após 2 minutos, ativar o rollback automático da última atualização.",
+      "notificacao_equipa_humana": null,
+      "explicacao_xai": [
+        "Utilização de RAM crítica (91.4%)",
+        "Pico anómalo de warnings (15 avisos/15min)",
+        "Sobrecarga de CPU (78.6%)",
+        "Janela fora de horário laboral (02h00)",
+        "Código de evento de falha/anomalia (204)"
+      ]
+    },
+    {
+      "evento_id": "LIVE-2026-103",
+      "codigo_log": "307",
+      "prob_falha": 0.9232,
+      "acao": "SOLUCAO_ENVIADA_UTILIZADOR_FINAL",
+      "titulo_erro": "Timeout de Ligação ao Pool de Base de Dados / Gateway",
+      "notificacao_utilizador_final": "[LogSentinel IA -> carla.mendes@empresa.pt] O seu sistema está a ser afetado por um erro conhecido de ligação (Código 307 - Timeout de Rede/BD). Aplique os procedimentos indicados para restabelecer o serviço de forma segura.\nDiagnóstico (Timeout de Ligação ao Pool de Base de Dados / Gateway | Confiança IA: 92.3%):\n- Fatores detetados: Utilização de RAM elevada (76.2%); Pico anómalo de warnings (13 avisos/15min); Sobrecarga de CPU (82.0%); Código de evento de falha/anomalia (307)\nSolução recomendada:\n1. Verificar se a ligação VPN corporativa e a rede interna estão ativas.\n2. Renovar a cache DNS e reiniciar a sessão da aplicação cliente.\n3. Aguardar 30 segundos pelo reestabelecimento automático do pool; não submeter pedidos duplicados durante esse intervalo.",
+      "notificacao_equipa_humana": null,
+      "explicacao_xai": [
+        "Utilização de RAM elevada (76.2%)",
+        "Pico anómalo de warnings (13 avisos/15min)",
+        "Sobrecarga de CPU (82.0%)",
+        "Código de evento de falha/anomalia (307)"
+      ]
+    },
+    {
+      "evento_id": "LIVE-2026-104",
+      "codigo_log": "512",
+      "prob_falha": 0.9076,
+      "acao": "ESCALADO_HUMANO_LOG_GUARDADO",
+      "notificacao_utilizador_final": "[LogSentinel IA -> diogo.ferreira@empresa.pt] Detetámos uma anomalia não catalogada (Código 512) no servidor srv-gaia-02. O log foi guardado e encaminhado para a nossa equipa técnica analisar a solução.",
+      "notificacao_equipa_humana": "[ALERTA ENGENHARIA] Evento LIVE-2026-104 (Código '512' sem solução adquirida na Base de Conhecimento.) guardado em unknown_logs_queue.jsonl. Fatores XAI: Utilização de RAM crítica (86.0%); Pico anómalo de warnings (16 avisos/15min); Sobrecarga de CPU (84.5%); Janela fora de horário laboral (03h00); Código de evento de falha/anomalia (512).",
+      "explicacao_xai": [
+        "Utilização de RAM crítica (86.0%)",
+        "Pico anómalo de warnings (16 avisos/15min)",
+        "Sobrecarga de CPU (84.5%)",
+        "Janela fora de horário laboral (03h00)",
+        "Código de evento de falha/anomalia (512)"
+      ]
+    },
+    {
+      "evento_id": "LIVE-2026-105",
+      "codigo_log": "618",
+      "prob_falha": 0.9028,
+      "acao": "ESCALADO_HUMANO_LOG_GUARDADO",
+      "notificacao_utilizador_final": "[LogSentinel IA -> ines.martins@empresa.pt] Detetámos uma anomalia não catalogada (Código 618) no servidor srv-gaia-07. O log foi guardado e encaminhado para a nossa equipa técnica analisar a solução.",
+      "notificacao_equipa_humana": "[ALERTA ENGENHARIA] Evento LIVE-2026-105 (Código '618' sem solução adquirida na Base de Conhecimento.) guardado em unknown_logs_queue.jsonl. Fatores XAI: Utilização de RAM crítica (81.5%); Pico anómalo de warnings (18 avisos/15min); Sobrecarga de CPU (88.1%); Janela fora de horário laboral (01h00); Código de evento de falha/anomalia (618).",
+      "explicacao_xai": [
+        "Utilização de RAM crítica (81.5%)",
+        "Pico anómalo de warnings (18 avisos/15min)",
+        "Sobrecarga de CPU (88.1%)",
+        "Janela fora de horário laboral (01h00)",
+        "Código de evento de falha/anomalia (618)"
+      ]
+    },
+    {
+      "evento_id": "LIVE-2026-106",
+      "codigo_log": "999",
+      "prob_falha": 0.0677,
+      "acao": "ESCALADO_HUMANO_LOG_GUARDADO",
+      "notificacao_utilizador_final": "[LogSentinel IA -> ana.silva@empresa.pt] Detetámos uma anomalia não catalogada (Código 999) no servidor srv-gaia-04. O log foi guardado e encaminhado para a nossa equipa técnica analisar a solução.",
+      "notificacao_equipa_humana": "[ALERTA ENGENHARIA] Evento LIVE-2026-106 (Código '999' sem solução adquirida na Base de Conhecimento.) guardado em unknown_logs_queue.jsonl. Fatores XAI: Código de evento de falha/anomalia (999).",
+      "explicacao_xai": [
+        "Código de evento de falha/anomalia (999)"
+      ]
+    }
+  ],
+  "retreinamento_hitl": {
+    "n_logs_pendentes_processados": 3,
+    "n_registos_adicionados_treino": 57,
+    "codigos_aprendidos": [
+      "512",
+      "618"
+    ],
+    "sha256_human_resolved": "079b9bb2ffd547a73cc6ee47e3945b7c6c884d26ea69ca843696d00063f41ffc",
+    "recall_cv_antes": 0.7792,
+    "recall_cv_depois": 0.7997,
+    "f1_cv_antes": 0.8252,
+    "f1_cv_depois": 0.8372,
+    "cobertura_novos_antes": 0.0,
+    "cobertura_novos_depois": 1.0,
+    "f1_novos_depois": 1.0,
+    "aprovado_quality_gate": true
+  },
+  "decisao_512_pos_retreino": {
+    "evento_id": "LIVE-2026-204-RECORRENTE",
+    "codigo_log": "512",
+    "prob_falha": 0.9849,
+    "acao": "SOLUCAO_ENVIADA_UTILIZADOR_FINAL",
+    "titulo_erro": "Falha de Handshake TLS / Certificado Expirado na API Interna",
+    "notificacao_utilizador_final": "[LogSentinel IA -> diogo.ferreira@empresa.pt] Identificámos uma falha de segurança/certificado TLS (Código 512) aprendida recentemente pela nossa equipa técnica. Siga estes passos para restabelecer o acesso:\nDiagnóstico (Falha de Handshake TLS / Certificado Expirado na API Interna | Confiança IA: 98.5%):\n- Fatores detetados: Utilização de RAM crítica (86.0%); Pico anómalo de warnings (16 avisos/15min); Sobrecarga de CPU (84.5%); Janela fora de horário laboral (03h00); Código de evento de falha/anomalia (512)\nSolução recomendada:\n1. Executar 'Atualizar Certificados Corporativos' no cliente ou reiniciar a sessão VPN.\n2. Limpar a cache de tokens de autenticação da aplicação.\n3. Caso o erro persista após 1 minuto, reabrir a aplicação em modo de sincronização segura.",
+    "notificacao_equipa_humana": null,
+    "explicacao_xai": [
+      "Utilização de RAM crítica (86.0%)",
+      "Pico anómalo de warnings (16 avisos/15min)",
+      "Sobrecarga de CPU (84.5%)",
+      "Janela fora de horário laboral (03h00)",
+      "Código de evento de falha/anomalia (512)"
+    ]
+  },
+  "figuras_geradas": {
+    "fig1_arquitetura_fluxo": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig1_arquitetura_fluxo.png",
+    "fig2_comparacao_modelos": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig2_comparacao_modelos.png",
+    "fig3_matrizes_confusao": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig3_matrizes_confusao.png",
+    "fig4_curvas_roc_pr": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig4_curvas_roc_pr.png",
+    "fig5_curvas_aprendizagem_overfitting": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig5_curvas_aprendizagem_overfitting.png",
+    "fig6_xai_importancia": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig6_xai_importancia.png",
+    "fig7_analise_erros_e_retreino": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig7_analise_erros_e_retreino.png"
+  }
+}

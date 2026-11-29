@@ -1,0 +1,53 @@
+
+    digraph G {
+        rankdir=TB;
+        bgcolor="white";
+        fontname="Helvetica";
+        nodesep=0.35;
+        ranksep=0.45;
+        node [fontname="Helvetica", fontsize=11, style="rounded,filled", shape=box, margin="0.18,0.12"];
+        edge [fontname="Helvetica", fontsize=9.5, color="#455A64"];
+
+        subgraph cluster_monitor {
+            label="Fluxo Contínuo de Ingestão e Classificação no Servidor";
+            style="rounded,dashed";
+            color="#90CAF9";
+            fontsize=11;
+            { rank=same;
+              logs [label="1. Logs e Telemetria em Tempo Real\n(RAM, CPU, Warnings, Hora, Dia, Código)", fillcolor="#E3F2FD", color="#1565C0"];
+              prep [label="2. Pipeline Scikit-learn\n(StandardScaler + OneHotEncoder)", fillcolor="#EDE7F6", color="#4527A0"];
+              rf   [label="3. Random Forest Afinada + XAI\n(Probabilidade de Falha + Fatores)", fillcolor="#E8F5E9", color="#2E7D32"];
+            }
+            logs -> prep -> rf;
+        }
+
+        dec [label="4. Motor de Decisão\nErro na Base de Conhecimento &\nConfiança >= Limiar?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17", style="filled"];
+        rf -> dec;
+
+        { rank=same;
+          normal [label="Operação Normal\n(Registo em Auditoria\nSem Alerta ao Utilizador)", fillcolor="#ECEFF1", color="#546E7A"];
+          user   [label="Contacto ao Utilizador Final\n(Apresenta Causa + Passos\nda Base de Conhecimento)", fillcolor="#C8E6C9", color="#1B5E20"];
+          queue  [label="Guarda Log Desconhecido\n(unknown_logs_queue.jsonl\n+ Alerta Equipa Humana)", fillcolor="#FFEBEE", color="#C62828"];
+        }
+
+        dec -> normal [label=" Normal"];
+        dec -> user   [label=" Sim (Erro Conhecido)"];
+        dec -> queue  [label=" Não / Incerto (Desconhecido)"];
+
+        subgraph cluster_hitl {
+            label="Ciclo Human-in-the-Loop (HITL) e Evolução Contínua";
+            style="rounded,dashed";
+            color="#A5D6A7";
+            fontsize=11;
+            { rank=same;
+              human   [label="5. Análise Humana\n(Engenheiros Encontram\nCausa, Rótulo e Solução)", fillcolor="#FFF3E0", color="#E65100"];
+              retrain [label="6. Validação & Retreinamento\n(SHA-256 Anti-Poisoning,\nAtualiza KB + Retreina IA)", fillcolor="#E0F7FA", color="#00695C"];
+            }
+            human -> retrain [label=" Nova Solução + Dados"];
+        }
+
+        queue -> human [label=" Envia para Análise Humana"];
+        retrain -> rf  [label=" Modelo Atualizado (Quality Gate)", style=dashed, color="#00695C"];
+        retrain -> user [label=" Conhecimento Adquirido", style=dotted, color="#2E7D32"];
+    }
+    
