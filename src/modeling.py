@@ -131,7 +131,7 @@ def treinar_e_afinar_modelos(
     seed: int = RANDOM_SEED,
     n_splits: int = CV_FOLDS,
 ) -> dict[str, Any]:
-    """Treina Baseline, afina Regressão Logística e Random Forest via GridSearchCV (F2),
+    """Treina Baseline, afina Regressão Logística e Random Forest via GridSearchCV (F1-Score),
     e audita o controlo de sobreajustamento face a uma Random Forest sem restrições.
     """
     cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
@@ -188,7 +188,7 @@ def treinar_e_afinar_modelos(
         scoring=SCORING_METRICS,
         refit="f1",
         return_train_score=True,
-        n_jobs=2,
+        n_jobs=1,
     )
     grid_rf.fit(X_train, y_train)
     best_rf = grid_rf.best_estimator_

@@ -35,11 +35,15 @@ ISLA-IA-AnaliseLogs-Servidores/
 │   ├── unknown_logs_queue.jsonl     # Fila persistente de logs desconhecidos para análise humana
 │   └── human_resolved_logs.csv      # Registos validados por humanos incorporados no retreino
 ├── docs/
-│   ├── Apresentacao_LogSentinel_IA.pptx  # Apresentação completa do projeto (12 slides)
-│   ├── arquitetura_e_fluxo.md          # Detalhe técnico das 5 camadas do sistema
-│   └── guiao_apresentacao.md           # Guião completo da apresentação do projeto (12 slides)
+│   ├── Apresentacao_LogSentinel_IA.pptx             # Apresentação completa do projeto (12 slides)
+│   ├── Auditoria_Conformidade_PDF_Enunciado.docx    # Auditoria em formato Word (.docx)
+│   ├── Auditoria_Conformidade_PDF_Enunciado.md      # Auditoria face ao PDF preliminar e enunciado
+│   ├── Relatorio_Tecnico_LogSentinel_IA.docx        # Relatório técnico completo em formato Word (.docx)
+│   ├── Relatorio_Tecnico_LogSentinel_IA.md          # Relatório técnico-científico completo
+│   ├── arquitetura_e_fluxo.md                       # Detalhe técnico das 5 camadas do sistema
+│   └── guiao_apresentacao.md                        # Guião completo da apresentação do projeto (12 slides)
 ├── outputs/
-│   ├── figures/                     # 7 gráficos e diagrama gerados automaticamente
+│   ├── figures/                     # 8 gráficos e diagrama gerados automaticamente
 │   ├── metrics/                     # experiment_summary.json e monitor_audit.jsonl
 │   └── models/                      # Modelo treinado (.joblib, gerado localmente na execução)
 ├── src/
@@ -52,7 +56,7 @@ ISLA-IA-AnaliseLogs-Servidores/
 │   ├── human_retraining.py          # Ciclo HITL anti-poisoning e retreinamento com Quality Gate
 │   └── main.py                      # Orquestrador CLI completo do ciclo CRISP-DM
 ├── tests/
-│   └── test_pipeline.py             # Suite de 5 testes automatizados (pytest)
+│   └── test_pipeline.py             # Suite de 12 testes automatizados (pytest)
 ├── LICENSE                          # Licença MIT
 ├── pyproject.toml                   # Configuração pytest
 └── requirements.txt                 # Dependências Python
@@ -64,25 +68,41 @@ ISLA-IA-AnaliseLogs-Servidores/
 
 Avaliação no conjunto de teste isolado (**20%, N = 300**, semente `42`), após validação cruzada estratificada (`5-Fold StratifiedKFold`) e afinação de hiperparâmetros via `GridSearchCV`:
 
-| Modelo | Accuracy | Precision | Recall | F1-Score | ROC-AUC | PR-AUC | FN (Crítico) | FP |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Baseline (DummyClassifier)** | 68,67% | 28,36% | 29,23% | 28,79% | 0,5440 | 0,2362 | 46 | 48 |
-| **Regressão Logística (Afinada)** | 90,33% | 82,14% | 70,77% | 76,03% | 0,9563 | 0,8943 | 19 | 10 |
-| **Random Forest (Afinada)** | **93,33%** | **92,45%** | **75,38%** | **83,05%** | **0,9662** | **0,9171** | **16** | **4** |
+| Modelo | Accuracy | Precision | Recall | F1-Score | F2-Score | ROC-AUC | PR-AUC | FN (Crítico) | FP |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Baseline (DummyClassifier)** | 68,67% | 28,36% | 29,23% | 28,79% | 29,05% | 0,5440 | 0,2362 | 46 | 48 |
+| **Regressão Logística (Afinada)** | 90,33% | 82,14% | 70,77% | 76,03% | 72,78% | 0,9563 | 0,8943 | 19 | 10 |
+| **Random Forest (Afinada, 0,50)** | **93,33%** | **92,45%** | 75,38% | **83,05%** | 78,27% | **0,9662** | **0,9171** | 16 | **4** |
+| **Random Forest (Limiar CV 0,30)** | 91,00% | 78,79% | **80,00%** | 79,39% | **79,75%** | 0,9662 | 0,9171 | **13** | 14 |
 
-- **Controlo de Sobreajustamento:** A Random Forest sem restrições apresentou *gap* `Treino − CV` de **0,1921** em F1 (`1,0000` treino vs. `0,8079` CV); a regularização via `GridSearchCV` (`max_depth=8`, `min_samples_leaf=3`, `min_samples_split=4`) reduziu esse *gap* em ~70% para **0,0584**, elevando o F1 em CV para **0,8224**.
-- **Afinação de Limiar (F2-Score em CV):** A redução do limiar operacional para `0,30` em validação cruzada permite atingir **85,06% de Recall** (priorizando a deteção de falhas críticas) com `75,51%` de Precision.
-- **Ciclo de Retreinamento HITL:** Após escalamento e análise humana de códigos inéditos (`512` e `618`), o modelo incorporou **+57 registos validados**, elevou o Recall médio em CV de **0,7792 → 0,7997** (F1 `0,8252 → 0,8372`) e aumentou a cobertura automática dos novos erros de **0% → 100%**.
+- **Controlo de Sobreajustamento:** A Random Forest sem restrições apresentou *gap* `Treino − CV` de **0,1921** em F1 (`1,0000` treino vs. `0,8079` CV); a regularização via `GridSearchCV` (`max_depth=8`, `min_samples_leaf=3`, `min_samples_split=4`) reduziu esse *gap* em **69,6%** para **0,0584**, elevando o F1 em CV para **0,8224**.
+- **Afinação de Limiar (F2-Score em CV):** A redução do limiar operacional para `0,30` em validação cruzada atinge **85,06% de Recall** em CV (`75,51%` Precision) e eleva o Recall no teste isolado de **75,38% → 80,00%** (reduzindo Falsos Negativos críticos de `16 → 13`).
+- **Ciclo de Retreinamento HITL (validação *out-of-fold* 5-Fold CV):** Após escalamento e análise humana de códigos inéditos (`512` e `618`), o modelo incorporou **+57 registos validados**, elevou o Recall médio em CV de **0,7792 → 0,8079** (F1 `0,8252 → 0,8446`) e aumentou a cobertura *out-of-fold* dos novos erros de **0% → 100%**.
 
 ---
 
 ## 4. Instruções de Reprodução
 
 ### Pré-requisitos
-- Python 3.12+
-- Graphviz (`dot`) no sistema para regeneração do diagrama arquitetural (opcional para a lógica de ML; em Ubuntu/Debian: `sudo apt-get install graphviz`)
+- Python 3.12 (recomendado no Windows; o projeto inclui *fallback* vetorial em Matplotlib caso o Graphviz `dot` não esteja instalado)
 
-### Instalação e Execução
+### Instalação e Execução (Windows PowerShell)
+
+```powershell
+git clone https://github.com/Xandre2508/ISLA-IA-AnaliseLogs-Servidores.git
+cd ISLA-IA-AnaliseLogs-Servidores
+
+# Se já tiver um ambiente .venv em Python 3.12 configurado:
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# Executar a suíte de 12 testes unitários e de integração
+.\.venv\Scripts\python.exe -m pytest -v
+
+# Executar todo o pipeline CRISP-DM, afinação, análise de erros, XAI, monitor contínuo e retreinamento HITL
+.\.venv\Scripts\python.exe -m src.main
+```
+
+### Instalação e Execução (Linux / macOS)
 
 ```bash
 git clone https://github.com/Xandre2508/ISLA-IA-AnaliseLogs-Servidores.git
@@ -92,11 +112,9 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# Executar todo o pipeline CRISP-DM, afinação, análise de erros, XAI, simulação contínua e retreinamento HITL
-python3 -m src.main
-
-# Executar a suite de testes unitários e de integração
+# Executar os testes e todo o pipeline CRISP-DM
 pytest -v
+python3 -m src.main
 ```
 
-Os resultados estruturados são guardados em `outputs/metrics/experiment_summary.json` e todas as figuras em `outputs/figures/`.
+Os resultados estruturados são guardados em `outputs/metrics/experiment_summary.json` e todas as 8 figuras em `outputs/figures/`.

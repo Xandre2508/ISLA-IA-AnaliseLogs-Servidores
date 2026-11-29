@@ -88,7 +88,7 @@ class LogMonitorAI:
         prob_falha = float(self.model.predict_proba(df_evento)[0, 1])
         codigo = str(evento["codigo_log"])
         conhecido_kb = self.kb.erro_conhecido(codigo)
-        explicacao_xai = explicar_evento_local(evento, self.xai_info)
+        explicacao_xai = explicar_evento_local(evento, self.xai_info, model=self.model)
         destinatario = str(evento.get("utilizador_final", "utilizador@empresa.pt"))
 
         na_zona_incerta = self.incerteza_min <= prob_falha < self.incerteza_max

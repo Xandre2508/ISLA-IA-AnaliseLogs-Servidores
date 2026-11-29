@@ -50,11 +50,20 @@ def auditar_dataset(df: pd.DataFrame, source_path: Path | None = None) -> dict[s
 
     dist_classes = df[TARGET_COLUMN].value_counts().sort_index().to_dict()
     proporcao_falhas = float(df[TARGET_COLUMN].mean())
+    limites_validos = bool(
+        ((df["utilizacao_ram"] >= 0.0) & (df["utilizacao_ram"] <= 100.0)).all()
+        and ((df["carga_cpu"] >= 0.0) & (df["carga_cpu"] <= 100.0)).all()
+        and ((df["freq_warnings_logs"] >= 0) & (df["freq_warnings_logs"] <= 200)).all()
+        and ((df["hora_atualizacao"] >= 0) & (df["hora_atualizacao"] <= 23)).all()
+        and ((df["dia_semana"] >= 0) & (df["dia_semana"] <= 6)).all()
+        and df[TARGET_COLUMN].isin([0, 1]).all()
+    )
 
     estatisticas = {
         "n_registos": n_registos,
         "n_nulos": n_nulos,
         "n_duplicados_features": n_duplicados_features,
+        "limites_fisicos_validos": limites_validos,
         "distribuicao_classes": {str(k): int(v) for k, v in dist_classes.items()},
         "proporcao_falhas": round(proporcao_falhas, 4),
         "codigos_log_distintos": sorted(df["codigo_log"].astype(str).unique().tolist()),

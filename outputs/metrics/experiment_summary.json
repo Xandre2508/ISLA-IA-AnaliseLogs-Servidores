@@ -3,6 +3,7 @@
     "n_registos": 1500,
     "n_nulos": 0,
     "n_duplicados_features": 0,
+    "limites_fisicos_validos": true,
     "distribuicao_classes": {
       "0": 1174,
       "1": 326
@@ -27,7 +28,7 @@
       0,
       21
     ],
-    "sha256": "828e647977e974203482ec2709faf935296049f82eb588a17f8f5c4b82d039d5"
+    "sha256": "3a1a4f2870ce5fc0690eed05f970c3bd10b34152796de9f4eb8a532ff97da350"
   },
   "melhores_hiperparametros": {
     "Regressão Logística": {
@@ -142,8 +143,11 @@
       "precision": 0.2835820895522388,
       "recall": 0.2923076923076923,
       "f1": 0.2878787878787879,
+      "f2": 0.290519877675841,
       "roc_auc": 0.5440261865793781,
       "pr_auc": 0.2362265595101416,
+      "brier_score": 0.31333333333333335,
+      "log_loss": 10.822277872660845,
       "tp": 19,
       "fn": 46,
       "fp": 48,
@@ -154,8 +158,11 @@
       "precision": 0.8214285714285714,
       "recall": 0.7076923076923077,
       "f1": 0.7603305785123967,
+      "f2": 0.7278481012658228,
       "roc_auc": 0.9562684124386251,
       "pr_auc": 0.894263420930776,
+      "brier_score": 0.06537712671193309,
+      "log_loss": 0.22185130961566898,
       "tp": 46,
       "fn": 19,
       "fp": 10,
@@ -166,13 +173,32 @@
       "precision": 0.9245283018867925,
       "recall": 0.7538461538461538,
       "f1": 0.8305084745762712,
+      "f2": 0.7827476038338658,
       "roc_auc": 0.9661538461538463,
       "pr_auc": 0.9171358181003825,
+      "brier_score": 0.05496268401099324,
+      "log_loss": 0.19320024920041895,
       "tp": 49,
       "fn": 16,
       "fp": 4,
       "tn": 231
     }
+  },
+  "teste_isolado_limiar_otimizado": {
+    "accuracy": 0.91,
+    "precision": 0.7878787878787878,
+    "recall": 0.8,
+    "f1": 0.7938931297709924,
+    "f2": 0.7975460122699386,
+    "roc_auc": 0.9661538461538463,
+    "pr_auc": 0.9171358181003825,
+    "brier_score": 0.05496268401099324,
+    "log_loss": 0.19320024920041895,
+    "tp": 52,
+    "fn": 13,
+    "fp": 14,
+    "tn": 221,
+    "limiar_aplicado": 0.3
   },
   "otimizacao_limiar_cv": {
     "melhor_limiar_f2": 0.3,
@@ -561,14 +587,14 @@
       "prob_falha": 0.9497,
       "acao": "SOLUCAO_ENVIADA_UTILIZADOR_FINAL",
       "titulo_erro": "Fuga de Memória no Agente de Atualização (Memory Leak)",
-      "notificacao_utilizador_final": "[LogSentinel IA -> bruno.costa@empresa.pt] Detetámos um consumo excessivo de memória associado ao erro conhecido 204. Para resolver de imediato e evitar a paragem da sua estação de trabalho, siga os passos abaixo.\nDiagnóstico (Fuga de Memória no Agente de Atualização (Memory Leak) | Confiança IA: 95.0%):\n- Fatores detetados: Utilização de RAM crítica (91.4%); Pico anómalo de warnings (15 avisos/15min); Sobrecarga de CPU (78.6%); Janela fora de horário laboral (02h00); Código de evento de falha/anomalia (204)\nSolução recomendada:\n1. Guardar os ficheiros abertos para evitar perda de trabalho.\n2. Executar a limpeza da cache temporária do agente de atualização (`sudo systemctl restart patch-agent` ou script de manutenção rápida).\n3. Caso a utilização de RAM permaneça acima de 85% após 2 minutos, ativar o rollback automático da última atualização.",
+      "notificacao_utilizador_final": "[LogSentinel IA -> bruno.costa@empresa.pt] Detetámos um consumo excessivo de memória associado ao erro conhecido 204. Para resolver de imediato e evitar a paragem da sua estação de trabalho, siga os passos abaixo.\nDiagnóstico (Fuga de Memória no Agente de Atualização (Memory Leak) | Confiança IA: 95.0%):\n- Fatores detetados: Utilização de RAM crítica (91.4%) [+73.9 pp no risco]; Pico anómalo de warnings (15 avisos/15min) [+10.7 pp no risco]; Sobrecarga de CPU (78.6%) [+3.8 pp no risco]; Janela fora de horário laboral (02h00); Código de evento de falha/anomalia (204) [+42.2 pp no risco]\nSolução recomendada:\n1. Guardar os ficheiros abertos para evitar perda de trabalho.\n2. Executar a limpeza da cache temporária do agente de atualização (`sudo systemctl restart patch-agent` ou script de manutenção rápida).\n3. Caso a utilização de RAM permaneça acima de 85% após 2 minutos, ativar o rollback automático da última atualização.",
       "notificacao_equipa_humana": null,
       "explicacao_xai": [
-        "Utilização de RAM crítica (91.4%)",
-        "Pico anómalo de warnings (15 avisos/15min)",
-        "Sobrecarga de CPU (78.6%)",
+        "Utilização de RAM crítica (91.4%) [+73.9 pp no risco]",
+        "Pico anómalo de warnings (15 avisos/15min) [+10.7 pp no risco]",
+        "Sobrecarga de CPU (78.6%) [+3.8 pp no risco]",
         "Janela fora de horário laboral (02h00)",
-        "Código de evento de falha/anomalia (204)"
+        "Código de evento de falha/anomalia (204) [+42.2 pp no risco]"
       ]
     },
     {
@@ -577,13 +603,13 @@
       "prob_falha": 0.9232,
       "acao": "SOLUCAO_ENVIADA_UTILIZADOR_FINAL",
       "titulo_erro": "Timeout de Ligação ao Pool de Base de Dados / Gateway",
-      "notificacao_utilizador_final": "[LogSentinel IA -> carla.mendes@empresa.pt] O seu sistema está a ser afetado por um erro conhecido de ligação (Código 307 - Timeout de Rede/BD). Aplique os procedimentos indicados para restabelecer o serviço de forma segura.\nDiagnóstico (Timeout de Ligação ao Pool de Base de Dados / Gateway | Confiança IA: 92.3%):\n- Fatores detetados: Utilização de RAM elevada (76.2%); Pico anómalo de warnings (13 avisos/15min); Sobrecarga de CPU (82.0%); Código de evento de falha/anomalia (307)\nSolução recomendada:\n1. Verificar se a ligação VPN corporativa e a rede interna estão ativas.\n2. Renovar a cache DNS e reiniciar a sessão da aplicação cliente.\n3. Aguardar 30 segundos pelo reestabelecimento automático do pool; não submeter pedidos duplicados durante esse intervalo.",
+      "notificacao_utilizador_final": "[LogSentinel IA -> carla.mendes@empresa.pt] O seu sistema está a ser afetado por um erro conhecido de ligação (Código 307 - Timeout de Rede/BD). Aplique os procedimentos indicados para restabelecer o serviço de forma segura.\nDiagnóstico (Timeout de Ligação ao Pool de Base de Dados / Gateway | Confiança IA: 92.3%):\n- Fatores detetados: Utilização de RAM elevada (76.2%) [+61.2 pp no risco]; Pico anómalo de warnings (13 avisos/15min) [+54.7 pp no risco]; Sobrecarga de CPU (82.0%) [+16.3 pp no risco]; Código de evento de falha/anomalia (307) [+40.7 pp no risco]\nSolução recomendada:\n1. Verificar se a ligação VPN corporativa e a rede interna estão ativas.\n2. Renovar a cache DNS e reiniciar a sessão da aplicação cliente.\n3. Aguardar 30 segundos pelo reestabelecimento automático do pool; não submeter pedidos duplicados durante esse intervalo.",
       "notificacao_equipa_humana": null,
       "explicacao_xai": [
-        "Utilização de RAM elevada (76.2%)",
-        "Pico anómalo de warnings (13 avisos/15min)",
-        "Sobrecarga de CPU (82.0%)",
-        "Código de evento de falha/anomalia (307)"
+        "Utilização de RAM elevada (76.2%) [+61.2 pp no risco]",
+        "Pico anómalo de warnings (13 avisos/15min) [+54.7 pp no risco]",
+        "Sobrecarga de CPU (82.0%) [+16.3 pp no risco]",
+        "Código de evento de falha/anomalia (307) [+40.7 pp no risco]"
       ]
     },
     {
@@ -592,13 +618,13 @@
       "prob_falha": 0.9076,
       "acao": "ESCALADO_HUMANO_LOG_GUARDADO",
       "notificacao_utilizador_final": "[LogSentinel IA -> diogo.ferreira@empresa.pt] Detetámos uma anomalia não catalogada (Código 512) no servidor srv-gaia-02. O log foi guardado e encaminhado para a nossa equipa técnica analisar a solução.",
-      "notificacao_equipa_humana": "[ALERTA ENGENHARIA] Evento LIVE-2026-104 (Código '512' sem solução adquirida na Base de Conhecimento.) guardado em unknown_logs_queue.jsonl. Fatores XAI: Utilização de RAM crítica (86.0%); Pico anómalo de warnings (16 avisos/15min); Sobrecarga de CPU (84.5%); Janela fora de horário laboral (03h00); Código de evento de falha/anomalia (512).",
+      "notificacao_equipa_humana": "[ALERTA ENGENHARIA] Evento LIVE-2026-104 (Código '512' sem solução adquirida na Base de Conhecimento.) guardado em unknown_logs_queue.jsonl. Fatores XAI: Utilização de RAM crítica (86.0%) [+59.5 pp no risco]; Pico anómalo de warnings (16 avisos/15min) [+14.3 pp no risco]; Sobrecarga de CPU (84.5%) [+4.3 pp no risco]; Janela fora de horário laboral (03h00) [-1.5 pp no risco]; Código de evento de falha/anomalia (512) [+36.1 pp no risco].",
       "explicacao_xai": [
-        "Utilização de RAM crítica (86.0%)",
-        "Pico anómalo de warnings (16 avisos/15min)",
-        "Sobrecarga de CPU (84.5%)",
-        "Janela fora de horário laboral (03h00)",
-        "Código de evento de falha/anomalia (512)"
+        "Utilização de RAM crítica (86.0%) [+59.5 pp no risco]",
+        "Pico anómalo de warnings (16 avisos/15min) [+14.3 pp no risco]",
+        "Sobrecarga de CPU (84.5%) [+4.3 pp no risco]",
+        "Janela fora de horário laboral (03h00) [-1.5 pp no risco]",
+        "Código de evento de falha/anomalia (512) [+36.1 pp no risco]"
       ]
     },
     {
@@ -607,13 +633,13 @@
       "prob_falha": 0.9028,
       "acao": "ESCALADO_HUMANO_LOG_GUARDADO",
       "notificacao_utilizador_final": "[LogSentinel IA -> ines.martins@empresa.pt] Detetámos uma anomalia não catalogada (Código 618) no servidor srv-gaia-07. O log foi guardado e encaminhado para a nossa equipa técnica analisar a solução.",
-      "notificacao_equipa_humana": "[ALERTA ENGENHARIA] Evento LIVE-2026-105 (Código '618' sem solução adquirida na Base de Conhecimento.) guardado em unknown_logs_queue.jsonl. Fatores XAI: Utilização de RAM crítica (81.5%); Pico anómalo de warnings (18 avisos/15min); Sobrecarga de CPU (88.1%); Janela fora de horário laboral (01h00); Código de evento de falha/anomalia (618).",
+      "notificacao_equipa_humana": "[ALERTA ENGENHARIA] Evento LIVE-2026-105 (Código '618' sem solução adquirida na Base de Conhecimento.) guardado em unknown_logs_queue.jsonl. Fatores XAI: Utilização de RAM crítica (81.5%) [+59.6 pp no risco]; Pico anómalo de warnings (18 avisos/15min) [+17.3 pp no risco]; Sobrecarga de CPU (88.1%) [+5.2 pp no risco]; Janela fora de horário laboral (01h00); Código de evento de falha/anomalia (618) [+31.0 pp no risco].",
       "explicacao_xai": [
-        "Utilização de RAM crítica (81.5%)",
-        "Pico anómalo de warnings (18 avisos/15min)",
-        "Sobrecarga de CPU (88.1%)",
+        "Utilização de RAM crítica (81.5%) [+59.6 pp no risco]",
+        "Pico anómalo de warnings (18 avisos/15min) [+17.3 pp no risco]",
+        "Sobrecarga de CPU (88.1%) [+5.2 pp no risco]",
         "Janela fora de horário laboral (01h00)",
-        "Código de evento de falha/anomalia (618)"
+        "Código de evento de falha/anomalia (618) [+31.0 pp no risco]"
       ]
     },
     {
@@ -622,9 +648,9 @@
       "prob_falha": 0.0677,
       "acao": "ESCALADO_HUMANO_LOG_GUARDADO",
       "notificacao_utilizador_final": "[LogSentinel IA -> ana.silva@empresa.pt] Detetámos uma anomalia não catalogada (Código 999) no servidor srv-gaia-04. O log foi guardado e encaminhado para a nossa equipa técnica analisar a solução.",
-      "notificacao_equipa_humana": "[ALERTA ENGENHARIA] Evento LIVE-2026-106 (Código '999' sem solução adquirida na Base de Conhecimento.) guardado em unknown_logs_queue.jsonl. Fatores XAI: Código de evento de falha/anomalia (999).",
+      "notificacao_equipa_humana": "[ALERTA ENGENHARIA] Evento LIVE-2026-106 (Código '999' sem solução adquirida na Base de Conhecimento.) guardado em unknown_logs_queue.jsonl. Fatores XAI: Código de evento de falha/anomalia (999) [+6.6 pp no risco].",
       "explicacao_xai": [
-        "Código de evento de falha/anomalia (999)"
+        "Código de evento de falha/anomalia (999) [+6.6 pp no risco]"
       ]
     }
   ],
@@ -635,39 +661,41 @@
       "512",
       "618"
     ],
-    "sha256_human_resolved": "079b9bb2ffd547a73cc6ee47e3945b7c6c884d26ea69ca843696d00063f41ffc",
+    "sha256_human_resolved": "d439db91ecc5212122bf5650a7058ae04f79c84e696996a03270acf98d562409",
     "recall_cv_antes": 0.7792,
-    "recall_cv_depois": 0.7997,
+    "recall_cv_depois": 0.8079,
     "f1_cv_antes": 0.8252,
-    "f1_cv_depois": 0.8372,
+    "f1_cv_depois": 0.8446,
     "cobertura_novos_antes": 0.0,
     "cobertura_novos_depois": 1.0,
     "f1_novos_depois": 1.0,
+    "avaliacao_novos_codigos_metodo": "out_of_fold_5fold_cv",
     "aprovado_quality_gate": true
   },
   "decisao_512_pos_retreino": {
     "evento_id": "LIVE-2026-204-RECORRENTE",
     "codigo_log": "512",
-    "prob_falha": 0.9849,
+    "prob_falha": 0.9798,
     "acao": "SOLUCAO_ENVIADA_UTILIZADOR_FINAL",
     "titulo_erro": "Falha de Handshake TLS / Certificado Expirado na API Interna",
-    "notificacao_utilizador_final": "[LogSentinel IA -> diogo.ferreira@empresa.pt] Identificámos uma falha de segurança/certificado TLS (Código 512) aprendida recentemente pela nossa equipa técnica. Siga estes passos para restabelecer o acesso:\nDiagnóstico (Falha de Handshake TLS / Certificado Expirado na API Interna | Confiança IA: 98.5%):\n- Fatores detetados: Utilização de RAM crítica (86.0%); Pico anómalo de warnings (16 avisos/15min); Sobrecarga de CPU (84.5%); Janela fora de horário laboral (03h00); Código de evento de falha/anomalia (512)\nSolução recomendada:\n1. Executar 'Atualizar Certificados Corporativos' no cliente ou reiniciar a sessão VPN.\n2. Limpar a cache de tokens de autenticação da aplicação.\n3. Caso o erro persista após 1 minuto, reabrir a aplicação em modo de sincronização segura.",
+    "notificacao_utilizador_final": "[LogSentinel IA -> diogo.ferreira@empresa.pt] Identificámos uma falha de segurança/certificado TLS (Código 512) aprendida recentemente pela nossa equipa técnica. Siga estes passos para restabelecer o acesso:\nDiagnóstico (Falha de Handshake TLS / Certificado Expirado na API Interna | Confiança IA: 98.0%):\n- Fatores detetados: Utilização de RAM crítica (86.0%) [+49.3 pp no risco]; Pico anómalo de warnings (16 avisos/15min) [+20.4 pp no risco]; Sobrecarga de CPU (84.5%) [+6.4 pp no risco]; Janela fora de horário laboral (03h00); Código de evento de falha/anomalia (512) [+38.9 pp no risco]\nSolução recomendada:\n1. Executar 'Atualizar Certificados Corporativos' no cliente ou reiniciar a sessão VPN.\n2. Limpar a cache de tokens de autenticação da aplicação.\n3. Caso o erro persista após 1 minuto, reabrir a aplicação em modo de sincronização segura.",
     "notificacao_equipa_humana": null,
     "explicacao_xai": [
-      "Utilização de RAM crítica (86.0%)",
-      "Pico anómalo de warnings (16 avisos/15min)",
-      "Sobrecarga de CPU (84.5%)",
+      "Utilização de RAM crítica (86.0%) [+49.3 pp no risco]",
+      "Pico anómalo de warnings (16 avisos/15min) [+20.4 pp no risco]",
+      "Sobrecarga de CPU (84.5%) [+6.4 pp no risco]",
       "Janela fora de horário laboral (03h00)",
-      "Código de evento de falha/anomalia (512)"
+      "Código de evento de falha/anomalia (512) [+38.9 pp no risco]"
     ]
   },
   "figuras_geradas": {
-    "fig1_arquitetura_fluxo": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig1_arquitetura_fluxo.png",
-    "fig2_comparacao_modelos": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig2_comparacao_modelos.png",
-    "fig3_matrizes_confusao": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig3_matrizes_confusao.png",
-    "fig4_curvas_roc_pr": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig4_curvas_roc_pr.png",
-    "fig5_curvas_aprendizagem_overfitting": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig5_curvas_aprendizagem_overfitting.png",
-    "fig6_xai_importancia": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig6_xai_importancia.png",
-    "fig7_analise_erros_e_retreino": "/home/antigravity/Xandre2508/ISLA-IA-AnaliseLogs-Servidores/outputs/figures/fig7_analise_erros_e_retreino.png"
+    "fig1_arquitetura_fluxo": "outputs/figures/fig1_arquitetura_fluxo.png",
+    "fig2_comparacao_modelos": "outputs/figures/fig2_comparacao_modelos.png",
+    "fig3_matrizes_confusao": "outputs/figures/fig3_matrizes_confusao.png",
+    "fig4_curvas_roc_pr": "outputs/figures/fig4_curvas_roc_pr.png",
+    "fig5_curvas_aprendizagem_overfitting": "outputs/figures/fig5_curvas_aprendizagem_overfitting.png",
+    "fig6_xai_importancia": "outputs/figures/fig6_xai_importancia.png",
+    "fig7_analise_erros_e_retreino": "outputs/figures/fig7_analise_erros_e_retreino.png",
+    "fig8_limiar_cv_teste": "outputs/figures/fig8_limiar_cv_teste.png"
   }
 }

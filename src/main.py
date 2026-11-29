@@ -22,6 +22,8 @@ from typing import Any
 import joblib
 
 from config.settings import (
+    AUDIT_LOG_PATH,
+    BASE_DIR,
     BEST_MODEL_PATH,
     DATASET_PATH,
     FIGURES_DIR,
@@ -33,6 +35,7 @@ from config.settings import (
 from src.dataset_generator import gerar_dataset_historico, gerar_stream_producao
 from src.evaluation import (
     analisar_erros,
+    avaliar_com_limiar_cv,
     avaliar_em_teste,
     calcular_xai,
     gerar_todas_figuras,
@@ -94,6 +97,8 @@ def executar_pipeline_completo() -> dict[str, Any]:
     METRICS_DIR.mkdir(parents=True, exist_ok=True)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    if AUDIT_LOG_PATH.exists():
+        AUDIT_LOG_PATH.unlink()
 
     # 1. Gerar e auditar dataset histórico
     df = gerar_dataset_historico(n_amostras=1500, seed=RANDOM_SEED, output_path=DATASET_PATH)
@@ -114,8 +119,14 @@ def executar_pipeline_completo() -> dict[str, Any]:
         for k, vals in test_results_raw.items()
     }
 
-    # 5. Afinação de limiar via probabilidades OOF (apenas no treino)
+    # 5. Afinação de limiar via probabilidades OOF (apenas no treino) e validação no teste
     limiar_info = otimizar_limiar_cv(models["Random Forest"], X_train, y_train, treino_info["cv"])
+    rf_limiar_test_raw = avaliar_com_limiar_cv(
+        models["Random Forest"], X_test, y_test, limiar_info["melhor_limiar_f2"]
+    )
+    rf_limiar_test_json = {
+        k: v for k, v in rf_limiar_test_raw.items() if k not in ("y_pred", "y_prob")
+    }
 
     # 6. Análise de erros e Explicabilidade (XAI)
     error_analysis = analisar_erros(models, X_test, y_test)
@@ -171,6 +182,8 @@ def executar_pipeline_completo() -> dict[str, Any]:
         X_test=X_test,
         y_test=y_test,
         figures_dir=FIGURES_DIR,
+        limiar_info=limiar_info,
+        rf_limiar_test=rf_limiar_test_raw,
     )
 
     # 10. Guardar artefactos de métricas para reprodutibilidade e auditoria
@@ -184,13 +197,17 @@ def executar_pipeline_completo() -> dict[str, Any]:
             if k in ("train_f1_mean", "cv_f1_mean", "overfitting_gap_f1", "train_accuracy_mean", "cv_accuracy_mean", "overfitting_gap_acc")
         },
         "teste_isolado_20pct": test_results_json,
+        "teste_isolado_limiar_otimizado": rf_limiar_test_json,
         "otimizacao_limiar_cv": limiar_info,
         "analise_erros": error_analysis,
         "xai": xai_info,
         "decisoes_monitor_fase1": decisoes_fase1,
         "retreinamento_hitl": retreino_metrics,
         "decisao_512_pos_retreino": decisao_pos_retreino,
-        "figuras_geradas": {k: str(v) for k, v in figuras.items()},
+        "figuras_geradas": {
+            k: str(Path(v).resolve().relative_to(BASE_DIR.resolve()).as_posix())
+            for k, v in figuras.items()
+        },
     }
 
     summary_path = METRICS_DIR / "experiment_summary.json"
@@ -216,6 +233,12 @@ def main() -> None:
             f"Rec={m['recall']:.4f} | F1={m['f1']:.4f} | ROC-AUC={m['roc_auc']:.4f} | "
             f"FN={m['fn']} FP={m['fp']}"
         )
+    opt = res["teste_isolado_limiar_otimizado"]
+    print(
+        f"  {'RF (Limiar CV ' + str(opt['limiar_aplicado']) + ')':20s} | Acc={opt['accuracy']:.4f} | "
+        f"Prec={opt['precision']:.4f} | Rec={opt['recall']:.4f} | F1={opt['f1']:.4f} | "
+        f"F2={opt['f2']:.4f} | FN={opt['fn']} FP={opt['fp']}"
+    )
     print("\n--- Controlo de Sobreajustamento (Gap F1 Treino - CV) ---")
     print(
         f"  RF Sem Restrições: gap={res['overfitting_rf_sem_restricoes']['overfitting_gap_f1']:.4f} | "

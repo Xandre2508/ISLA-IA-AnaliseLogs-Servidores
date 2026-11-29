@@ -51,12 +51,13 @@
   - **Random Forest Regularizada:** `n_estimators = 120`, `max_depth = 8`, `min_samples_leaf = 3`, `min_samples_split = 4` → reduz o *gap* em **~70%** para **`0,0584`** e sobe o F1 em CV para **`0,8224`**.
 
 ## Slide 8 — 7. Resultados no Conjunto de Teste Isolado (`fig2`)
-- **Visual:** `outputs/figures/fig2_comparacao_modelos.png`.
+- **Visual:** `outputs/figures/fig2_comparacao_modelos.png` e `fig8_limiar_cv_teste.png`.
 - **Resultados em Teste (`20%`, `N = 300`, limiar `0,50`):**
   - **Baseline (`DummyClassifier`):** Acc `68,67%` · Prec `28,36%` · Rec `29,23%` · F1 `28,79%` · ROC-AUC `0,5440` (`46 FN / 48 FP`).
   - **Regressão Logística:** Acc `90,33%` · Prec `82,14%` · Rec `70,77%` · F1 `76,03%` · ROC-AUC `0,9563` · PR-AUC `0,8943` (`19 FN / 10 FP`).
-  - **Random Forest Afinada:** **Acc `93,33%` · Prec `92,45%` · Rec `75,38%` · F1 `83,05%` · ROC-AUC `0,9662` · PR-AUC `0,9171` (`16 FN / 4 FP`)**.
-- **Otimização de Limiar (`F2-Score` em CV):** baixar de `0,50` para `0,30` eleva o Recall em CV de `79,69%` → **`85,06%`** (`Precision 75,51%`).
+  - **Random Forest Afinada (`0,50`):** **Acc `93,33%` · Prec `92,45%` · Rec `75,38%` · F1 `83,05%` · ROC-AUC `0,9662` · PR-AUC `0,9171` (`16 FN / 4 FP`)**.
+  - **Random Forest (Limiar CV `0,30`):** Acc `91,00%` · Prec `78,79%` · **Rec `80,00%`** · F1 `79,39%` · **F2 `79,75%` (`13 FN / 14 FP`)**.
+- **Otimização de Limiar (`F2-Score` em CV):** baixar de `0,50` para `0,30` eleva o Recall em CV de `79,69%` → **`85,06%`** (`Precision 75,51%`) e em teste de `75,38%` → **`80,00%`**.
 
 ## Slide 9 — 8. Matrizes de Confusão, Curvas ROC/PR e Análise de Erros (`fig3` e `fig4`)
 - **Visual:** `outputs/figures/fig3_matrizes_confusao.png` e `fig4_curvas_roc_pr.png`.
@@ -71,9 +72,9 @@
 ## Slide 11 — 10. Demonstração Prática: Monitorização e Retreinamento HITL (`fig7`)
 - **Visual:** `outputs/figures/fig7_analise_erros_e_retreino.png` + terminal ao vivo (`python3 -m src.main && pytest -v`).
 - `100` (`p=0,02`) → auditoria; `204` (`p=0,95`) e `307` (`p=0,92`) → solução enviada diretamente ao utilizador final; `512` (TLS), `618` (NVMe) e `999` → guardados em `unknown_logs_queue.jsonl` e escalados aos humanos.
-- **Após análise humana e retreino (`+57` registos):** Recall CV sobe de `0,7792 → 0,7997`, F1 CV sobe de `0,8252 → 0,8372`, cobertura dos códigos inéditos passa de **`0% → 100%`**, e a reincidência do código `512` passa a notificar o utilizador final (`p = 0,98`); `pytest`: **5/5 testes aprovados**.
+- **Após análise humana e retreino (`+57` registos, avaliação *out-of-fold* 5-Fold CV):** Recall CV sobe de `0,7792 → 0,8079`, F1 CV sobe de `0,8252 → 0,8446`, cobertura dos códigos inéditos passa de **`0% → 100%`**, e a reincidência do código `512` passa a notificar o utilizador final (`p = 0,98`); `pytest`: **12/12 testes aprovados**.
 
 ## Slide 12 — 11. Respostas às QIs, Limitações, Trabalho Futuro e Conclusão
-- **Respostas às QIs:** (QI 1) RF vence largamente Baseline e Logística, confirmando H1 e H2; (QI 2) `ColumnTransformer` + `max_depth=8` cortam *overfitting* em ~70%; (QI 3) XAI global/local + HITL garantem transparência e conformidade.
-- **Limitações & Trabalho Futuro:** (1) Dados sintéticos → validar com parser *regex*/NLP em logs reais (*Loghub*); (2) Teste avaliado a `0,50` → integrar calibração Platt/Isotónica e limiar `0,30`; (3) Triagem em CLI/JSONL → criar API `FastAPI` e painel Web de aprovação num clique.
+- **Respostas às QIs:** (QI 1) RF vence largamente Baseline e Logística, confirmando H1 e H2; (QI 2) `ColumnTransformer` + `max_depth=8` cortam *overfitting* em 69,6% e o limiar CV `0,30` eleva o Recall em teste para `80,00%`; (QI 3) XAI global/local contrafactual ($\Delta P$) + HITL garantem transparência e conformidade.
+- **Limitações & Trabalho Futuro:** (1) Dados sintéticos → validar com parser *regex*/NLP em logs reais (*Loghub*); (2) Integrar calibração Platt/Isotónica (`CalibratedClassifierCV`) nos limiares probabilísticos; (3) Triagem em CLI/JSONL → criar API `FastAPI`, dashboard web em `Vue 3` e camada PLN.
 - **Repositório:** [github.com/Xandre2508/ISLA-IA-AnaliseLogs-Servidores](https://github.com/Xandre2508/ISLA-IA-AnaliseLogs-Servidores)

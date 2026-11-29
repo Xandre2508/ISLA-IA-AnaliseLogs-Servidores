@@ -16,13 +16,14 @@ Implementa o ciclo completo descrito para o sistema:
 from __future__ import annotations
 
 import json
+import zlib
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 from sklearn.metrics import f1_score, recall_score
-from sklearn.model_selection import StratifiedKFold, cross_validate
+from sklearn.model_selection import StratifiedKFold, cross_val_predict, cross_validate
 
 from config.settings import (
     CV_FOLDS,
@@ -93,7 +94,9 @@ class CicloRetreinoHumano:
         """Expande amostras validadas em laboratório/staging a partir do incidente analisado,
         permitindo ao classificador generalizar o novo padrão sem depender de 1 único registo.
         """
-        rng = np.random.default_rng(seed + abs(hash(registo_base["codigo_log"])) % 1000)
+        rng = np.random.default_rng(
+            seed + (zlib.crc32(str(registo_base["codigo_log"]).encode("utf-8")) % 1000)
+        )
         exemplos = []
         for idx in range(n_variacoes):
             ram = float(np.clip(registo_base["utilizacao_ram"] + rng.normal(0, 4.5), 25.0, 99.5))
@@ -221,12 +224,19 @@ class CicloRetreinoHumano:
             f1_depois >= f1_antes - 0.015
         )
 
-        # Validação específica nos novos códigos antes vs depois
-        X_novos_eval = df_novos[FEATURE_COLUMNS]
+        # Validação cruzada out-of-fold rigorosa nos novos códigos após retreinamento (zero in-sample leakage)
+        oof_preds_exp = cross_val_predict(
+            criar_pipeline_random_forest(seed=seed, **rf_params_clean),
+            X_exp,
+            y_exp,
+            cv=cv,
+            n_jobs=1,
+        )
+        n_hist = len(df_historico)
+        oof_novos = oof_preds_exp[n_hist:]
         y_novos_eval = df_novos[TARGET_COLUMN].astype(int)
-        pred_novos_depois = modelo_novo.predict(X_novos_eval)
-        recall_novos_depois = float(recall_score(y_novos_eval, pred_novos_depois, zero_division=0))
-        f1_novos_depois = float(f1_score(y_novos_eval, pred_novos_depois, zero_division=0))
+        recall_novos_depois = float(recall_score(y_novos_eval, oof_novos, zero_division=0))
+        f1_novos_depois = float(f1_score(y_novos_eval, oof_novos, zero_division=0))
 
         # Limpa fila após processamento completo
         if aprovado_quality_gate and self.unknown_logs_path.exists():
@@ -244,6 +254,7 @@ class CicloRetreinoHumano:
             "cobertura_novos_antes": 0.0,  # Antes do ciclo humano, códigos inéditos não existiam na KB (0% automação direta)
             "cobertura_novos_depois": round(recall_novos_depois, 4),
             "f1_novos_depois": round(f1_novos_depois, 4),
+            "avaliacao_novos_codigos_metodo": "out_of_fold_5fold_cv",
             "aprovado_quality_gate": aprovado_quality_gate,
             "modelo_retreinado": modelo_novo,
         }

@@ -12,6 +12,7 @@ Implementa:
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -19,14 +20,18 @@ from typing import Any
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 import numpy as np
 import pandas as pd
 from sklearn.inspection import permutation_importance
 from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
+    brier_score_loss,
     confusion_matrix,
     f1_score,
+    fbeta_score,
+    log_loss,
     precision_recall_curve,
     precision_score,
     recall_score,
@@ -39,32 +44,58 @@ from sklearn.pipeline import Pipeline
 from config.settings import FEATURE_COLUMNS, FIGURES_DIR, RANDOM_SEED
 
 
+def _calcular_metricas_classificacao(
+    y_test: pd.Series,
+    y_pred: np.ndarray,
+    y_prob: np.ndarray,
+) -> dict[str, Any]:
+    """Calcula métricas completas de classificação e calibração probabilística."""
+    tn, fp, fn, tp = confusion_matrix(y_test, y_pred, labels=[0, 1]).ravel()
+    return {
+        "accuracy": float(accuracy_score(y_test, y_pred)),
+        "precision": float(precision_score(y_test, y_pred, zero_division=0)),
+        "recall": float(recall_score(y_test, y_pred, zero_division=0)),
+        "f1": float(f1_score(y_test, y_pred, zero_division=0)),
+        "f2": float(fbeta_score(y_test, y_pred, beta=2, zero_division=0)),
+        "roc_auc": float(roc_auc_score(y_test, y_prob)),
+        "pr_auc": float(average_precision_score(y_test, y_prob)),
+        "brier_score": float(brier_score_loss(y_test, y_prob)),
+        "log_loss": float(log_loss(y_test, np.clip(y_prob, 1e-15, 1 - 1e-15), labels=[0, 1])),
+        "tp": int(tp),
+        "fn": int(fn),
+        "fp": int(fp),
+        "tn": int(tn),
+        "y_pred": y_pred,
+        "y_prob": y_prob,
+    }
+
+
 def avaliar_em_teste(
     models: dict[str, Pipeline],
     X_test: pd.DataFrame,
     y_test: pd.Series,
 ) -> dict[str, dict[str, Any]]:
-    """Avalia todos os modelos no conjunto de teste isolado."""
+    """Avalia todos os modelos no conjunto de teste isolado (limiar padrão 0,50)."""
     resultados: dict[str, dict[str, Any]] = {}
     for nome, pipe in models.items():
         y_pred = pipe.predict(X_test)
         y_prob = pipe.predict_proba(X_test)[:, 1]
-        tn, fp, fn, tp = confusion_matrix(y_test, y_pred).ravel()
-        resultados[nome] = {
-            "accuracy": float(accuracy_score(y_test, y_pred)),
-            "precision": float(precision_score(y_test, y_pred, zero_division=0)),
-            "recall": float(recall_score(y_test, y_pred, zero_division=0)),
-            "f1": float(f1_score(y_test, y_pred, zero_division=0)),
-            "roc_auc": float(roc_auc_score(y_test, y_prob)),
-            "pr_auc": float(average_precision_score(y_test, y_prob)),
-            "tp": int(tp),
-            "fn": int(fn),
-            "fp": int(fp),
-            "tn": int(tn),
-            "y_pred": y_pred,
-            "y_prob": y_prob,
-        }
+        resultados[nome] = _calcular_metricas_classificacao(y_test, y_pred, y_prob)
     return resultados
+
+
+def avaliar_com_limiar_cv(
+    model: Pipeline,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    limiar: float,
+) -> dict[str, Any]:
+    """Avalia no teste isolado um limiar operacional definido exclusivamente em CV."""
+    y_prob = model.predict_proba(X_test)[:, 1]
+    y_pred = (y_prob >= limiar).astype(int)
+    metricas = _calcular_metricas_classificacao(y_test, y_pred, y_prob)
+    metricas["limiar_aplicado"] = float(limiar)
+    return metricas
 
 
 def otimizar_limiar_cv(
@@ -218,8 +249,59 @@ def calcular_xai(
     }
 
 
-def explicar_evento_local(evento: dict[str, Any], xai_info: dict[str, Any]) -> list[str]:
-    """Gera explicação legível por humanos (XAI local) para um evento específico de log."""
+_BASELINE_OCLUSAO_ROTINA: dict[str, Any] = {
+    "hora_atualizacao": 12,
+    "dia_semana": 2,
+    "utilizacao_ram": 50.0,
+    "carga_cpu": 45.0,
+    "freq_warnings_logs": 3,
+    "codigo_log": "100",
+}
+
+_NOMES_LEGIVEIS_XAI: dict[str, str] = {
+    "utilizacao_ram": "Utilização de RAM",
+    "carga_cpu": "Carga de CPU",
+    "freq_warnings_logs": "Frequência de Warnings",
+    "hora_atualizacao": "Hora da Atualização",
+    "dia_semana": "Dia da Semana",
+    "codigo_log": "Código de Log",
+}
+
+
+def calcular_contribuicoes_locais_modelo(
+    model: Pipeline,
+    evento: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Calcula o impacto marginal de cada variável na probabilidade do modelo (oclusão vs. rotina)."""
+    linha = {col: evento[col] for col in FEATURE_COLUMNS}
+    linha["codigo_log"] = str(linha["codigo_log"])
+    df_orig = pd.DataFrame([linha])
+    prob_orig = float(model.predict_proba(df_orig)[0, 1])
+
+    contribuicoes: list[dict[str, Any]] = []
+    for col in FEATURE_COLUMNS:
+        linha_cf = dict(linha)
+        linha_cf[col] = _BASELINE_OCLUSAO_ROTINA[col]
+        df_cf = pd.DataFrame([linha_cf])
+        prob_cf = float(model.predict_proba(df_cf)[0, 1])
+        delta = prob_orig - prob_cf
+        contribuicoes.append(
+            {
+                "atributo": col,
+                "valor": linha[col],
+                "delta_prob": round(delta, 4),
+            }
+        )
+    contribuicoes.sort(key=lambda item: abs(item["delta_prob"]), reverse=True)
+    return contribuicoes
+
+
+def explicar_evento_local(
+    evento: dict[str, Any],
+    xai_info: dict[str, Any],
+    model: Pipeline | None = None,
+) -> list[str]:
+    """Gera explicação legível por humanos (XAI local) ancorada no modelo e na telemetria."""
     razoes: list[str] = []
     ram = float(evento["utilizacao_ram"])
     cpu = float(evento["carga_cpu"])
@@ -227,18 +309,38 @@ def explicar_evento_local(evento: dict[str, Any], xai_info: dict[str, Any]) -> l
     hora = int(evento["hora_atualizacao"])
     cod = str(evento["codigo_log"])
 
+    deltas_mapa: dict[str, float] = {}
+    if model is not None:
+        for item in calcular_contribuicoes_locais_modelo(model, evento):
+            deltas_mapa[item["atributo"]] = item["delta_prob"]
+
+    def _fmt_delta(attr: str) -> str:
+        delta = deltas_mapa.get(attr)
+        if delta is not None and abs(delta) >= 0.01:
+            sinal = "+" if delta >= 0 else ""
+            return f" [{sinal}{delta * 100:.1f} pp no risco]"
+        return ""
+
     if ram >= 80.0:
-        razoes.append(f"Utilização de RAM crítica ({ram:.1f}%)")
+        razoes.append(f"Utilização de RAM crítica ({ram:.1f}%){_fmt_delta('utilizacao_ram')}")
     elif ram >= 70.0:
-        razoes.append(f"Utilização de RAM elevada ({ram:.1f}%)")
+        razoes.append(f"Utilização de RAM elevada ({ram:.1f}%){_fmt_delta('utilizacao_ram')}")
     if warn >= 10:
-        razoes.append(f"Pico anómalo de warnings ({warn} avisos/15min)")
+        razoes.append(f"Pico anómalo de warnings ({warn} avisos/15min){_fmt_delta('freq_warnings_logs')}")
     if cpu >= 75.0:
-        razoes.append(f"Sobrecarga de CPU ({cpu:.1f}%)")
+        razoes.append(f"Sobrecarga de CPU ({cpu:.1f}%){_fmt_delta('carga_cpu')}")
     if hora <= 5 or hora >= 22:
-        razoes.append(f"Janela fora de horário laboral ({hora:02d}h00)")
+        razoes.append(f"Janela fora de horário laboral ({hora:02d}h00){_fmt_delta('hora_atualizacao')}")
     if cod != "100":
-        razoes.append(f"Código de evento de falha/anomalia ({cod})")
+        razoes.append(f"Código de evento de falha/anomalia ({cod}){_fmt_delta('codigo_log')}")
+
+    # Se existirem fatores do modelo com forte impacto ainda não listados, incluir top contribuidor
+    if model is not None and not razoes:
+        contribs = calcular_contribuicoes_locais_modelo(model, evento)
+        positivas = [c for c in contribs if c["delta_prob"] >= 0.02]
+        for c in positivas[:2]:
+            nome_leg = _NOMES_LEGIVEIS_XAI.get(c["atributo"], c["atributo"])
+            razoes.append(f"{nome_leg} ({c['valor']}) [+{(c['delta_prob'] * 100):.1f} pp no risco]")
 
     if not razoes:
         top_feat = xai_info["permutation_importance"][0]["atributo"]
@@ -246,8 +348,84 @@ def explicar_evento_local(evento: dict[str, Any], xai_info: dict[str, Any]) -> l
     return razoes
 
 
+def _gerar_diagrama_matplotlib(output_path: Path) -> None:
+    """Fallback portátil para gerar o diagrama arquitetural em Matplotlib sem Graphviz."""
+    fig, ax = plt.subplots(figsize=(13.8, 7.6))
+    ax.set_xlim(0, 102)
+    ax.set_ylim(0, 100)
+    ax.axis("off")
+
+    def caixa(x: float, y: float, w: float, h: float, texto: str, fc: str, ec: str, fw: str = "bold") -> None:
+        patch = FancyBboxPatch(
+            (x, y),
+            w,
+            h,
+            boxstyle="round,pad=0.5,rounding_size=1.8",
+            facecolor=fc,
+            edgecolor=ec,
+            linewidth=1.6,
+        )
+        ax.add_patch(patch)
+        ax.text(x + w / 2, y + h / 2, texto, ha="center", va="center", fontsize=8.8, fontweight=fw, color="#1E293B")
+
+    def seta(
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        label: str = "",
+        lx: float | None = None,
+        ly: float | None = None,
+        color: str = "#455A64",
+        ls: str = "-",
+    ) -> None:
+        arr = FancyArrowPatch((x1, y1), (x2, y2), arrowstyle="-|>,head_length=5.5,head_width=3.2", color=color, linewidth=1.6, linestyle=ls)
+        ax.add_patch(arr)
+        if label:
+            tx = lx if lx is not None else (x1 + x2) / 2
+            ty = ly if ly is not None else (y1 + y2) / 2 + 1.8
+            ax.text(tx, ty, label, ha="center", va="center", fontsize=8.0, color=color, fontweight="bold")
+
+    ax.text(50, 96.5, "LogSentinel IA — Arquitetura em 5 Camadas e Fluxo Contínuo Human-in-the-Loop", ha="center", va="center", fontsize=12.5, fontweight="bold", color="#0F172A")
+
+    # Linha 1: Ingestão -> Pré-processamento -> Random Forest + XAI
+    caixa(2, 75, 26, 14, "1. Logs e Telemetria Contínua\n(Hora, Dia, RAM, CPU,\nWarnings, Código Log)", "#E3F2FD", "#1565C0")
+    caixa(35, 75, 26, 14, "2. Pipeline Scikit-learn\n(StandardScaler +\nOneHotEncoder handle_unknown)", "#EDE7F6", "#4527A0")
+    caixa(68, 75, 26, 14, "3. Random Forest Afinada + XAI\n(Probabilidade de Falha +\nContribuições Locais)", "#E8F5E9", "#2E7D32")
+    seta(28.5, 82, 34.5, 82)
+    seta(61.5, 82, 67.5, 82)
+
+    # Linha 2: Motor de Decisão (alinhado ao centro)
+    caixa(34, 52, 28, 13, "4. Motor de Decisão (LogMonitorAI)\nErro na Knowledge Base &\nConfiança >= Limiar CV?", "#FFF8E1", "#F57F17")
+    seta(81, 74.5, 62.5, 61.5)
+
+    # Linha 3: 3 Vias de Decisão
+    caixa(2, 29, 26, 14, "Operação Normal\n(Registo em Auditoria SHA-256\nSem Alerta ao Utilizador)", "#ECEFF1", "#546E7A")
+    caixa(35, 29, 26, 14, "Contacto ao Utilizador Final\n(Diagnóstico XAI + Passos\nda Knowledge Base)", "#C8E6C9", "#1B5E20")
+    caixa(68, 29, 26, 14, "Guarda Log Desconhecido\n(unknown_logs_queue.jsonl\n+ Alerta Equipa Humana)", "#FFEBEE", "#C62828")
+    seta(34, 56, 16, 43.5, "Normal", lx=21, ly=51.5)
+    seta(48, 51.5, 48, 43.5, "Conhecido >= Limiar", lx=48, ly=47.8)
+    seta(62, 56, 80, 43.5, "Inédito / Incerto", lx=75, ly=51.5)
+
+    # Linha 4: Ciclo HITL (sem cruzamentos)
+    caixa(68, 6, 26, 14, "5. Análise Humana (HITL)\nEngenheiros Validam Rótulo (0/1),\nCausa Raiz e Solução", "#FFF3E0", "#E65100")
+    caixa(35, 6, 26, 14, "6. Validação & Retreinamento\nAnti-Poisoning (SHA-256) +\nAtualiza KB + Quality Gate", "#E0F7FA", "#00695C")
+    seta(81, 28.5, 81, 20.5, "Fila pendente", lx=87.5, ly=24.5)
+    seta(67.5, 13, 61.5, 13, "Nova\nSolução", lx=64.5, ly=16.5)
+    seta(48, 20.5, 48, 28.5, "Atualiza KB", lx=54.5, ly=24.5, color="#2E7D32", ls=":")
+
+    # Retorno externo sem cruzar caixas: Box 6 -> fundo (y=2) -> margem direita (x=98) -> Box 3
+    ax.plot([48, 48, 98, 98], [5.5, 2.0, 2.0, 82.0], linestyle="--", linewidth=1.6, color="#00695C")
+    seta(98.0, 82.0, 94.5, 82.0, color="#00695C", ls="--")
+    ax.text(98.0, 50.0, "Promove Modelo\n(Quality Gate)", ha="center", va="center", fontsize=8.0, fontweight="bold", color="#00695C", rotation=90, bbox=dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor="none"))
+
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+
 def gerar_diagrama_arquitetura(output_path: Path) -> None:
-    """Gera diagrama arquitetural e de fluxo contínuo em PNG usando Graphviz DOT."""
+    """Gera diagrama arquitetural e de fluxo contínuo em PNG (Graphviz ou fallback Matplotlib)."""
     dot_source = r'''
     digraph G {
         rankdir=TB;
@@ -303,10 +481,14 @@ def gerar_diagrama_arquitetura(output_path: Path) -> None:
     '''
     dot_path = output_path.with_suffix(".dot")
     dot_path.write_text(dot_source, encoding="utf-8")
-    subprocess.run(
-        ["dot", "-Tpng", "-Gdpi=200", str(dot_path), "-o", str(output_path)],
-        check=True,
-    )
+    dot_bin = shutil.which("dot")
+    if dot_bin:
+        subprocess.run(
+            [dot_bin, "-Tpng", "-Gdpi=200", str(dot_path), "-o", str(output_path)],
+            check=True,
+        )
+    else:
+        _gerar_diagrama_matplotlib(output_path)
 
 
 def gerar_todas_figuras(
@@ -322,6 +504,8 @@ def gerar_todas_figuras(
     X_test: pd.DataFrame,
     y_test: pd.Series,
     figures_dir: Path = FIGURES_DIR,
+    limiar_info: dict[str, Any] | None = None,
+    rf_limiar_test: dict[str, Any] | None = None,
 ) -> dict[str, Path]:
     """Gera todas as figuras limpas e de alta resolução para relatório e README."""
     figures_dir.mkdir(parents=True, exist_ok=True)
@@ -527,8 +711,11 @@ def gerar_todas_figuras(
 
     ax1.barh(nomes_y, perm_vals, xerr=perm_errs, color="#00BFA5", capsize=3)
     for i, v in enumerate(perm_vals):
-        ax1.text(v + max(perm_errs) + 0.005, i, f"{v:.3f}", va="center", fontsize=8.5, fontweight="bold")
-    ax1.set_xlim(0, max(perm_vals) * 1.32 + 0.03)
+        x_pos = max(v, 0.0) + perm_errs[i] + 0.008
+        ax1.text(x_pos, i, f"{v:.3f}", va="center", fontsize=8.5, fontweight="bold")
+    left_lim = min(0.0, min(v - e for v, e in zip(perm_vals, perm_errs)) - 0.01)
+    ax1.axvline(0.0, color="#607D8B", linewidth=0.8, linestyle="--")
+    ax1.set_xlim(left_lim, max(perm_vals) * 1.32 + 0.03)
     ax1.set_title("Importância por Permutação no Teste (Queda de F1)", fontweight="bold", fontsize=10.5)
     ax1.set_xlabel("Impacto Médio no F1-Score")
     ax1.grid(axis="x", linestyle="--", alpha=0.4)
@@ -611,5 +798,54 @@ def gerar_todas_figuras(
     fig.savefig(p7, dpi=200)
     plt.close(fig)
     geradas["fig7_analise_erros_e_retreino"] = p7
+
+    # Figura 8: Otimização de Limiar em CV (F2) e Impacto no Teste Isolado
+    if limiar_info and rf_limiar_test:
+        p8 = figures_dir / "fig8_limiar_cv_teste.png"
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.6))
+        varr = limiar_info["varredura"]
+        th_vals = [d["limiar"] for d in varr]
+        rec_vals = [d["recall"] for d in varr]
+        prec_vals = [d["precision"] for d in varr]
+        f2_vals = [d["f2_prioridade_recall"] for d in varr]
+        best_th = limiar_info["melhor_limiar_f2"]
+
+        ax1.plot(th_vals, rec_vals, "o-", color="#00BFA5", lw=2.0, label="Recall (CV)")
+        ax1.plot(th_vals, prec_vals, "s--", color="#2979FF", lw=2.0, label="Precision (CV)")
+        ax1.plot(th_vals, f2_vals, "^-", color="#F57C00", lw=2.2, label="F2-Score (Prioridade Recall)")
+        ax1.axvline(best_th, color="#C62828", linestyle=":", lw=1.8, label=f"Limiar Ótimo CV = {best_th:.2f}")
+        ax1.set_title("Varredura de Limiar em 5-Fold CV (Treino OOF)", fontweight="bold", fontsize=10.5)
+        ax1.set_xlabel("Limiar de Probabilidade de Falha")
+        ax1.set_ylabel("Pontuação (0.0 a 1.0)")
+        ax1.set_ylim(0.60, 0.96)
+        ax1.grid(linestyle="--", alpha=0.4)
+        ax1.legend(loc="lower left", fontsize=8.2)
+
+        rf_def = test_results["Random Forest"]
+        labels_cmp = ["Recall\n(Teste)", "Precision\n(Teste)", "F2-Score\n(Teste)", "Falsos Negativos\n(Normalizado /65)"]
+        total_pos = max(rf_def["tp"] + rf_def["fn"], 1)
+        vals_def = [rf_def["recall"], rf_def["precision"], rf_def["f2"], rf_def["fn"] / total_pos]
+        vals_opt = [rf_limiar_test["recall"], rf_limiar_test["precision"], rf_limiar_test["f2"], rf_limiar_test["fn"] / total_pos]
+        xc = np.arange(len(labels_cmp))
+        b_def = ax2.bar(xc - 0.18, vals_def, 0.34, label="RF Padrão (0.50)", color="#90A4AE")
+        b_opt = ax2.bar(xc + 0.18, vals_opt, 0.34, label=f"RF Limiar CV ({best_th:.2f})", color="#00897B")
+        raw_labels_def = [f"{rf_def['recall']:.2f}", f"{rf_def['precision']:.2f}", f"{rf_def['f2']:.2f}", f"{rf_def['fn']} FN"]
+        raw_labels_opt = [f"{rf_limiar_test['recall']:.2f}", f"{rf_limiar_test['precision']:.2f}", f"{rf_limiar_test['f2']:.2f}", f"{rf_limiar_test['fn']} FN"]
+        for b, txt in zip(b_def, raw_labels_def):
+            ax2.annotate(txt, xy=(b.get_x() + b.get_width() / 2, b.get_height()), xytext=(0, 3), textcoords="offset points", ha="center", fontsize=8.3, fontweight="bold")
+        for b, txt in zip(b_opt, raw_labels_opt):
+            ax2.annotate(txt, xy=(b.get_x() + b.get_width() / 2, b.get_height()), xytext=(0, 3), textcoords="offset points", ha="center", fontsize=8.3, fontweight="bold")
+        ax2.set_xticks(xc)
+        ax2.set_xticklabels(labels_cmp, fontsize=8.8)
+        ax2.set_ylim(0, 1.12)
+        ax2.set_ylabel("Taxa / Proporção")
+        ax2.set_title("Impacto no Teste Isolado (0.50 vs. Limiar CV)", fontweight="bold", fontsize=10.5)
+        ax2.grid(axis="y", linestyle="--", alpha=0.4)
+        ax2.legend(loc="upper right", fontsize=8.2)
+
+        fig.tight_layout()
+        fig.savefig(p8, dpi=200)
+        plt.close(fig)
+        geradas["fig8_limiar_cv_teste"] = p8
 
     return geradas

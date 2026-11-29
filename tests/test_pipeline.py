@@ -8,13 +8,18 @@ import pytest
 
 from config.settings import FEATURE_COLUMNS, RANDOM_SEED, TARGET_COLUMN
 from src.dataset_generator import gerar_dataset_historico, gerar_stream_producao
-from src.evaluation import avaliar_em_teste, calcular_xai
+from src.evaluation import (
+    avaliar_com_limiar_cv,
+    avaliar_em_teste,
+    calcular_xai,
+    explicar_evento_local,
+)
 from src.human_retraining import CicloRetreinoHumano
 from src.knowledge_base import KnowledgeBase
 from src.main import RESOLUCOES_HUMANAS_EXEMPLO
 from src.modeling import treinar_e_afinar_modelos
 from src.monitor_engine import LogMonitorAI
-from src.preprocessing import auditar_dataset, carregar_e_dividir_dados
+from src.preprocessing import auditar_dataset, carregar_e_dividir_dados, criar_preprocessador
 
 
 @pytest.fixture(scope="module")
@@ -30,6 +35,10 @@ def ambiente_treino(tmp_path_factory: pytest.TempPathFactory):
         "tmp_dir": tmp_dir,
         "csv_path": csv_path,
         "df": df,
+        "X_train": X_train,
+        "X_test": X_test,
+        "y_train": y_train,
+        "y_test": y_test,
         "treino_info": treino_info,
         "test_res": test_res,
         "xai_info": xai_info,
@@ -40,6 +49,7 @@ def test_integridade_dataset(ambiente_treino) -> None:
     aud = auditar_dataset(ambiente_treino["df"], ambiente_treino["csv_path"])
     assert aud["n_registos"] == 600
     assert aud["n_nulos"] == 0
+    assert aud["limites_fisicos_validos"] is True
     assert 0.15 <= aud["proporcao_falhas"] <= 0.45
     assert aud["sha256"] is not None
 
@@ -122,15 +132,60 @@ def test_motor_continuo_e_ciclo_retreino_hitl(ambiente_treino) -> None:
     assert "Certificado" in res_512_pos["notificacao_utilizador_final"]
 
 
-def test_protecao_contra_envenenamento() -> None:
+@pytest.mark.parametrize(
+    "campo,valor,match_msg",
+    [
+        ("utilizacao_ram", 999.0, "RAM"),
+        ("carga_cpu", -5.0, "CPU"),
+        ("freq_warnings_logs", 500, "warnings"),
+        ("hora_atualizacao", 25, "temporais"),
+        (TARGET_COLUMN, 2, "Rótulo"),
+    ],
+)
+def test_protecao_contra_envenenamento(campo: str, valor: float | int, match_msg: str) -> None:
     registo_corrompido = {
         "hora_atualizacao": 12,
         "dia_semana": 2,
-        "utilizacao_ram": 999.0,  # Impossível
+        "utilizacao_ram": 50.0,
         "carga_cpu": 40.0,
         "freq_warnings_logs": 3,
         "codigo_log": "512",
         TARGET_COLUMN: 1,
     }
-    with pytest.raises(ValueError, match="RAM"):
+    registo_corrompido[campo] = valor
+    with pytest.raises(ValueError, match=match_msg):
         CicloRetreinoHumano.validar_registo_contra_envenenamento(registo_corrompido)
+
+
+def test_determinismo_dataset_e_retreino(tmp_path: Path, ambiente_treino) -> None:
+    csv_a = tmp_path / "a.csv"
+    csv_b = tmp_path / "b.csv"
+    df_a = gerar_dataset_historico(n_amostras=200, seed=RANDOM_SEED, output_path=csv_a)
+    df_b = gerar_dataset_historico(n_amostras=200, seed=RANDOM_SEED, output_path=csv_b)
+    assert auditar_dataset(df_a, csv_a)["sha256"] == auditar_dataset(df_b, csv_b)["sha256"]
+
+    stream = gerar_stream_producao()
+    var_a = CicloRetreinoHumano.gerar_exemplos_sinteticos_do_novo_erro(stream[3], estado_confirmado=1, n_variacoes=5, seed=RANDOM_SEED)
+    var_b = CicloRetreinoHumano.gerar_exemplos_sinteticos_do_novo_erro(stream[3], estado_confirmado=1, n_variacoes=5, seed=RANDOM_SEED)
+    assert var_a == var_b
+
+
+def test_preprocessador_codigos_ineditos(ambiente_treino) -> None:
+    prep = criar_preprocessador(scale_numeric=True)
+    prep.fit(ambiente_treino["X_train"])
+    amostra_inedita = ambiente_treino["X_test"].iloc[:2].copy()
+    amostra_inedita["codigo_log"] = ["512", "777"]
+    transformada = prep.transform(amostra_inedita)
+    assert transformada.shape[0] == 2
+
+
+def test_avaliacao_limiar_cv_e_xai_fiel_ao_modelo(ambiente_treino) -> None:
+    rf = ambiente_treino["treino_info"]["models"]["Random Forest"]
+    res_limiar = avaliar_com_limiar_cv(rf, ambiente_treino["X_test"], ambiente_treino["y_test"], limiar=0.30)
+    assert res_limiar["limiar_aplicado"] == 0.30
+    assert res_limiar["recall"] >= ambiente_treino["test_res"]["Random Forest"]["recall"]
+    assert 0.0 <= res_limiar["brier_score"] <= 1.0
+
+    stream = gerar_stream_producao()
+    razoes = explicar_evento_local(stream[1], ambiente_treino["xai_info"], model=rf)
+    assert any("pp no risco" in r for r in razoes)
