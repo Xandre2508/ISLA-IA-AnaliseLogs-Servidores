@@ -154,7 +154,6 @@ def executar_pipeline_completo() -> dict[str, Any]:
         resolucoes_humanas=RESOLUCOES_HUMANAS_EXEMPLO,
         best_rf_params=treino_info["best_params"]["Random Forest"],
         seed=RANDOM_SEED,
-        reset_historico_resolvidos=True,
     )
 
     # Promover modelo retreinado e testar novamente o evento 512 (agora conhecido!)

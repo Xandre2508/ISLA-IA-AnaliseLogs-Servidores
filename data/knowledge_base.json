@@ -53,7 +53,7 @@
       "3. Caso o erro persista após 1 minuto, reabrir a aplicação em modo de sincronização segura."
     ],
     "origem": "analise_humana_hitl",
-    "data_aprendizagem": "2026-11-29T21:38:16.985034Z"
+    "data_aprendizagem": "2026-11-29T20:48:01.224924Z"
   },
   "618": {
     "codigo_log": "618",
@@ -67,6 +67,6 @@
       "3. Validar que o estado do armazenamento regressou ao normal antes de gravar novos relatórios."
     ],
     "origem": "analise_humana_hitl",
-    "data_aprendizagem": "2026-11-29T21:38:16.986034Z"
+    "data_aprendizagem": "2026-11-29T20:48:01.225925Z"
   }
 }

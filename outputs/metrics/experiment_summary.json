@@ -657,7 +657,6 @@
   "retreinamento_hitl": {
     "n_logs_pendentes_processados": 3,
     "n_registos_adicionados_treino": 57,
-    "n_registos_humanos_total": 57,
     "codigos_aprendidos": [
       "512",
       "618"
