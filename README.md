@@ -35,8 +35,9 @@ ISLA-IA-AnaliseLogs-Servidores/
 │   ├── unknown_logs_queue.jsonl     # Fila persistente de logs desconhecidos para análise humana
 │   └── human_resolved_logs.csv      # Registos validados por humanos incorporados no retreino
 ├── docs/
-│   ├── arquitetura_e_fluxo.md       # Detalhe técnico das 5 camadas do sistema
-│   └── guiao_slides_sessao3.md      # Guião completo da 3.ª sessão intermédia (16/12/2026)
+│   ├── Apresentacao_LogSentinel_IA.pptx  # Apresentação completa do projeto (12 slides)
+│   ├── arquitetura_e_fluxo.md          # Detalhe técnico das 5 camadas do sistema
+│   └── guiao_apresentacao.md           # Guião completo da apresentação do projeto (12 slides)
 ├── outputs/
 │   ├── figures/                     # 7 gráficos e diagrama gerados automaticamente
 │   ├── metrics/                     # experiment_summary.json e monitor_audit.jsonl
