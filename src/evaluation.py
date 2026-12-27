@@ -105,6 +105,8 @@ def otimizar_limiar_cv(
     cv: StratifiedKFold,
 ) -> dict[str, Any]:
     """Determina o limiar ótimo usando probabilidades out-of-fold apenas no treino."""
+    # O QUE FAZ: Calcula probabilidades out-of-fold (cada ponto previsto por um modelo que não o treinou) apenas nos 80% de treino
+    # PORQUÊ: Permite afinar o ponto de corte (0.30) sem nunca espreitar o conjunto de teste (zero data leakage)
     oof_probs = cross_val_predict(
         pipeline, X_train, y_train, cv=cv, method="predict_proba", n_jobs=1
     )[:, 1]
@@ -118,7 +120,7 @@ def otimizar_limiar_cv(
         rec = float(recall_score(y_train, preds, zero_division=0))
         prec = float(precision_score(y_train, preds, zero_division=0))
         f1 = float(f1_score(y_train, preds, zero_division=0))
-        # F2-score atribui maior peso ao Recall (minimizar falsos negativos críticos)
+        # F2-score atribui maior peso ao Recall (em servidores é pior deixar escapar uma falha do que dar alerta a mais)
         f2 = (5 * prec * rec) / (4 * prec + rec) if (4 * prec + rec) > 0 else 0.0
         tabela.append(
             {
@@ -189,6 +191,7 @@ def calcular_xai(
     lr_pipe = models["Regressão Logística"]
 
     # 1. Importância por Permutação (agnóstica do modelo, medida diretamente no teste)
+    # PORQUÊ: Baralha cada coluna no teste e mede quanto o F1 cai — confirma de forma justa qual o fator mais decisivo
     perm_rf = permutation_importance(
         rf_pipe,
         X_test,
@@ -273,6 +276,8 @@ def calcular_contribuicoes_locais_modelo(
     evento: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """Calcula o impacto marginal de cada variável na probabilidade do modelo (oclusão vs. rotina)."""
+    # O QUE FAZ: Simula "e se esta variável voltasse ao normal (_BASELINE_OCLUSAO_ROTINA)?", mantendo as outras fixas
+    # PORQUÊ: A diferença (delta_prob) diz em pontos percentuais (+pp) quanto aquela métrica puxou o risco para cima
     linha = {col: evento[col] for col in FEATURE_COLUMNS}
     linha["codigo_log"] = str(linha["codigo_log"])
     df_orig = pd.DataFrame([linha])

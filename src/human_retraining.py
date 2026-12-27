@@ -66,6 +66,8 @@ class CicloRetreinoHumano:
     @staticmethod
     def validar_registo_contra_envenenamento(registo: dict[str, Any]) -> None:
         """Valida limites físicos e integridade antes de aceitar um registo no retreino."""
+        # PORQUÊ (Anti-Poisoning): Bloqueia ataques ou erros de preenchimento (ex.: RAM 999% ou hora 25)
+        # antes que contaminem os dados usados para retreinar o modelo de produção
         ram = float(registo["utilizacao_ram"])
         cpu = float(registo["carga_cpu"])
         warn = int(registo["freq_warnings_logs"])
@@ -94,6 +96,7 @@ class CicloRetreinoHumano:
         """Expande amostras validadas em laboratório/staging a partir do incidente analisado,
         permitindo ao classificador generalizar o novo padrão sem depender de 1 único registo.
         """
+        # PORQUÊ zlib.crc32: Garante semente fixa por código de log para que a expansão seja 100% reprodutível
         rng = np.random.default_rng(
             seed + (zlib.crc32(str(registo_base["codigo_log"]).encode("utf-8")) % 1000)
         )
@@ -220,11 +223,13 @@ class CicloRetreinoHumano:
         f1_depois = float(np.mean(cv_depois["test_f1"]))
 
         # Quality Gate: impedir regressão de desempenho após retreinamento
+        # PORQUÊ: Só promove o modelo novo se não perder mais de 1.5 pp no Recall nem no F1 em 5-Fold CV
         aprovado_quality_gate = (recall_depois >= recall_antes - 0.015) and (
             f1_depois >= f1_antes - 0.015
         )
 
         # Validação cruzada out-of-fold rigorosa nos novos códigos após retreinamento (zero in-sample leakage)
+        # PORQUÊ out-of-fold: Prova que os novos códigos (ex.: 512/707) são previstos quando NÃO estão no fold de treino
         oof_preds_exp = cross_val_predict(
             criar_pipeline_random_forest(seed=seed, **rf_params_clean),
             X_exp,

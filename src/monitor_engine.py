@@ -85,6 +85,7 @@ class LogMonitorAI:
         )
         df_evento["codigo_log"] = df_evento["codigo_log"].astype(str)
 
+        # 1) Pede à IA a probabilidade de falha [0.0 a 1.0], 2) vê se o código existe na KB, 3) gera razões XAI
         prob_falha = float(self.model.predict_proba(df_evento)[0, 1])
         codigo = str(evento["codigo_log"])
         conhecido_kb = self.kb.erro_conhecido(codigo)
@@ -95,6 +96,8 @@ class LogMonitorAI:
         indica_erro_nao_rotina = codigo != "100"
 
         # Ramo 1: Padrão Desconhecido (código não está na KB e há suspeita/erro, ou zona incerta)
+        # PORQUÊ (EU AI Act Art. 14 - Supervisão Humana): O agente NUNCA inventa passos para códigos inéditos;
+        # preserva o evento com SHA-256 em unknown_logs_queue.jsonl e alerta a equipa técnica
         if (not conhecido_kb and (indica_erro_nao_rotina or prob_falha >= self.incerteza_min)) or (
             conhecido_kb and na_zona_incerta and prob_falha < self.limiar_decisao
         ):
@@ -143,6 +146,7 @@ class LogMonitorAI:
             }
 
         # Ramo 2: Erro Conhecido detetado com confiança -> Contacto imediato ao Utilizador Final
+        # O QUE FAZ: Junta a previsão da IA (prob_falha + XAI) com o procedimento validado da Base de Conhecimento
         elif conhecido_kb and prob_falha >= self.limiar_decisao:
             acao = "SOLUCAO_ENVIADA_UTILIZADOR_FINAL"
             sol = self.kb.obter_solucao(codigo)
@@ -165,6 +169,7 @@ class LogMonitorAI:
             }
 
         # Ramo 3: Operação Normal (código 100 e probabilidade abaixo do limiar)
+        # PORQUÊ: Evita fadiga de alertas — eventos normais não incomodam o utilizador, ficam só auditados
         else:
             acao = "OPERACAO_NORMAL_MONITORIZADA"
             resposta = {

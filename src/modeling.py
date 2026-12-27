@@ -39,6 +39,7 @@ SCORING_METRICS = {
 
 def criar_pipeline_baseline(seed: int = RANDOM_SEED) -> Pipeline:
     """Cria a baseline estatística sem aprendizagem real (DummyClassifier)."""
+    # PORQUÊ: Referencial mínimo de controlo; qualquer modelo real tem de superar largamente esta baseline
     return Pipeline(
         steps=[
             ("prep", criar_preprocessador(scale_numeric=True)),
@@ -49,6 +50,7 @@ def criar_pipeline_baseline(seed: int = RANDOM_SEED) -> Pipeline:
 
 def criar_pipeline_regressao_logistica(seed: int = RANDOM_SEED) -> Pipeline:
     """Cria o pipeline base de Regressão Logística."""
+    # PORQUÊ: Modelo linear (com penalização L2) rápido e interpretável por odds ratios; testa se uma fronteira linear chega
     return Pipeline(
         steps=[
             ("prep", criar_preprocessador(scale_numeric=True)),
@@ -73,6 +75,8 @@ def criar_pipeline_random_forest(
     class_weight: str | None = "balanced",
 ) -> Pipeline:
     """Cria o pipeline base de Random Forest (árvores não requerem escalonamento)."""
+    # PORQUÊ: Ensemble Bagging de árvores que capta interações não-lineares (RAM x CPU x Warnings) com inferência <1ms
+    # max_depth e min_samples_leaf servem de "travão" (regularização) contra memorização do ruído (overfitting)
     return Pipeline(
         steps=[
             ("prep", criar_preprocessador(scale_numeric=False)),
@@ -161,6 +165,7 @@ def treinar_e_afinar_modelos(
     cv_lr = avaliar_cv_modelo(best_lr, X_train, y_train, cv)
 
     # 3. Random Forest sem restrições (referência de sobreajustamento)
+    # PORQUÊ: Mostra o que acontece sem regularização — F1 de treino sobe a 1.00, mas o gap em CV dispara (~0.19)
     pipe_rf_unconstrained = criar_pipeline_random_forest(
         seed=seed,
         n_estimators=150,
@@ -173,6 +178,7 @@ def treinar_e_afinar_modelos(
     pipe_rf_unconstrained.fit(X_train, y_train)
 
     # 4. Random Forest afinada e regularizada com GridSearchCV (F1-Score equilibrado)
+    # O QUE FAZ: Testa combinações de profundidade/folhas apenas em 5-Fold CV (sem tocar nos 20% de teste)
     pipe_rf = criar_pipeline_random_forest(seed=seed)
     param_grid_rf = {
         "clf__n_estimators": [120],

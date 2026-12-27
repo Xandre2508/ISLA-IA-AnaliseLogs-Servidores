@@ -51,6 +51,8 @@ def _imprimir_titulo(fase: str, descricao: str) -> None:
 
 def repor_estado_inicial() -> KnowledgeBase:
     """Repõe a Base de Conhecimento e limpa filas temporárias para iniciar a demo do 0."""
+    # O QUE FAZ: Apaga erros aprendidos antes (ex.: 707) deixando apenas os 3 códigos base (204, 307, 409)
+    # PORQUÊ: Garante que a demonstração em aula começa sempre de forma limpa e previsível no Estado 0
     kb = KnowledgeBase(KNOWLEDGE_BASE_PATH)
     kb.reset_inicial()
 
@@ -66,6 +68,7 @@ def repor_estado_inicial() -> KnowledgeBase:
 
 def _carregar_ou_treinar_artefactos(do_zero: bool) -> tuple[Any, dict[str, Any]]:
     """Garante modelo base treinado, metadados XAI e limiar ótimo CV disponíveis."""
+    # PORQUÊ: Em demo normal reutilizamos o modelo já validado (instantâneo); com --do-zero re-treinamos tudo de raiz
     if do_zero or not BEST_MODEL_PATH.exists() or not SUMMARY_PATH.exists() or not DATASET_PATH.exists():
         print("\n[FASE 0] A executar pipeline completa de raiz (dados, 5-Fold CV, teste N=300)...")
         executar_pipeline_completo()
@@ -141,6 +144,8 @@ def executar_demo(auto: bool = False, do_zero: bool = False, codigo_cli: str = "
     xai_info = summary["xai"]
     best_rf_params = summary["melhores_hiperparametros"]["Random Forest"]
 
+    # O QUE FAZ: Instancia o agente com o modelo treinado + Base de Conhecimento + limiar 0.30 (F2)
+    # PORQUÊ: Usar limiar 0.30 (em vez de 0.50) apanha mais falhas críticas (Recall 80% vs 75%)
     monitor = LogMonitorAI(
         model=modelo,
         knowledge_base=kb,
@@ -217,6 +222,8 @@ def executar_demo(auto: bool = False, do_zero: bool = False, codigo_cli: str = "
     # ------------------------------------------------------------------ FASE 4
     _pausa(auto)
     _imprimir_titulo("FASE 4", f"Análise Humana + Retreino HITL + Quality Gate (Código {codigo_novo})")
+    # O QUE FAZ: Lê o log inédito guardado na fila, aplica validação anti-poisoning, retreina e verifica Quality Gate
+    # PORQUÊ: Fecha o ciclo Human-in-the-Loop (HITL) — só promove o novo modelo se não degradar Recall/F1
     ciclo = CicloRetreinoHumano(
         knowledge_base=kb,
         unknown_logs_path=UNKNOWN_LOGS_PATH,
@@ -234,6 +241,7 @@ def executar_demo(auto: bool = False, do_zero: bool = False, codigo_cli: str = "
         best_rf_params=best_rf_params,
         seed=RANDOM_SEED,
     )
+    # Atualiza o modelo ativo em memória sem precisar de reiniciar o monitor do servidor
     monitor.atualizar_modelo(rt["modelo_retreinado"])
 
     print(f"\nQuality Gate aprovado : {rt['aprovado_quality_gate']}")

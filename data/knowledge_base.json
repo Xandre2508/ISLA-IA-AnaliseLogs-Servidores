@@ -40,19 +40,5 @@
     ],
     "origem": "historico_inicial",
     "data_aprendizagem": "2026-11-11T10:00:00Z"
-  },
-  "9999": {
-    "codigo_log": "9999",
-    "titulo": "Falha Crítica de Montagem NFS / Partilha Corporativa (Código 9999)",
-    "severidade": "CRÍTICA",
-    "causa_raiz": "Perda temporária de montagem de rede corporativa sob pico de RAM e avisos.",
-    "mensagem_utilizador_final": "Detetámos uma falha conhecida aprendida pela engenharia (Código 9999). Siga os passos abaixo:",
-    "passos_solucao": [
-      "1. Guardar ficheiros locais pendentes no Ambiente de Trabalho.",
-      "2. Executar 'Reconectar Unidades de Rede' na ferramenta corporativa.",
-      "3. Aguardar 30 segundos e validar o acesso às pastas partilhadas."
-    ],
-    "origem": "analise_humana_hitl",
-    "data_aprendizagem": "2026-12-27T16:34:34.443470Z"
   }
 }

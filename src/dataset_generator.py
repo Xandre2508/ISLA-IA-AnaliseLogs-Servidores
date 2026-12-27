@@ -95,6 +95,8 @@ def gerar_dataset_historico(
     freq_warnings = np.clip(freq_warnings, 0, 28)
 
     # Termos não-lineares e efeitos operacionais (justifica superioridade de Random Forest)
+    # O QUE FAZ: Combina efeitos conjuntos (ex.: RAM alta + warnings altos ao mesmo tempo) + ruído real (N(0, 0.22))
+    # PORQUÊ: Na vida real, falhas raramente são lineares nem 100% separáveis — obriga o modelo a aprender interações
     fora_horas = ((hora_atualizacao <= 5) | (hora_atualizacao >= 22)).astype(float)
     fim_semana = (dia_semana >= 5).astype(float)
     sobrecarga_conjunta = ((utilizacao_ram > 75.0) & (carga_cpu > 68.0)).astype(float)

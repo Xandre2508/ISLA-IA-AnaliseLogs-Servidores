@@ -31,6 +31,7 @@ from config.settings import (
 
 def calcular_sha256(file_path: Path) -> str:
     """Calcula a assinatura criptográfica SHA-256 de um ficheiro de dados."""
+    # PORQUÊ: Garante que o ficheiro não foi corrompido nem adulterado antes de treinar a IA
     digest = hashlib.sha256()
     with file_path.open("rb") as f:
         for chunk in iter(lambda: f.read(8192), b""):
@@ -50,6 +51,7 @@ def auditar_dataset(df: pd.DataFrame, source_path: Path | None = None) -> dict[s
 
     dist_classes = df[TARGET_COLUMN].value_counts().sort_index().to_dict()
     proporcao_falhas = float(df[TARGET_COLUMN].mean())
+    # Valida sanidade física (ex.: RAM/CPU entre 0-100%, horas 0-23) antes de aceitar os dados
     limites_validos = bool(
         ((df["utilizacao_ram"] >= 0.0) & (df["utilizacao_ram"] <= 100.0)).all()
         and ((df["carga_cpu"] >= 0.0) & (df["carga_cpu"] <= 100.0)).all()
@@ -90,12 +92,14 @@ def carregar_e_dividir_dados(
     seed: int = RANDOM_SEED,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series, pd.DataFrame]:
     """Carrega o CSV, normaliza tipos e efetua divisão estratificada 80/20."""
+    # O QUE FAZ: Lê `codigo_log` como texto (categoria) e não como inteiro numérico
     df = pd.read_csv(csv_path, dtype={"codigo_log": str})
     df["codigo_log"] = df["codigo_log"].astype(str)
 
     X = df[FEATURE_COLUMNS].copy()
     y = df[TARGET_COLUMN].astype(int).copy()
 
+    # PORQUÊ stratify=y: Como só ~21.7% são falhas (classes desbalanceadas), garante a mesma proporção nos 1200 treino e 300 teste
     X_train, X_test, y_train, y_test = train_test_split(
         X,
         y,
@@ -114,7 +118,10 @@ def criar_preprocessador(scale_numeric: bool = True) -> ColumnTransformer:
       para codificar corretamente os códigos de erro sem assumir ordem numérica
       e permitir lidar com códigos inéditos durante monitorização contínua.
     """
+    # PORQUÊ ColumnTransformer: Ajusta médias/desvios APENAS em cada fold de treino dentro do Pipeline (zero fuga de dados)
+    # Regressão Logística precisa de StandardScaler; Random Forest não precisa (passthrough)
     num_transformer = StandardScaler() if scale_numeric else "passthrough"
+    # PORQUÊ handle_unknown="ignore": Impede erro fatal em produção quando aparece um código nunca visto (ex.: 512 ou 707)
     cat_transformer = OneHotEncoder(handle_unknown="ignore", sparse_output=False)
 
     return ColumnTransformer(

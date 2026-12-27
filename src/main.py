@@ -100,26 +100,27 @@ def executar_pipeline_completo() -> dict[str, Any]:
     if AUDIT_LOG_PATH.exists():
         AUDIT_LOG_PATH.unlink()
 
-    # 1. Gerar e auditar dataset histórico
+    # 1. Gerar e auditar dataset histórico (N=1500, 0 nulos, assinatura SHA-256)
     df = gerar_dataset_historico(n_amostras=1500, seed=RANDOM_SEED, output_path=DATASET_PATH)
     auditoria = auditar_dataset(df, source_path=DATASET_PATH)
 
-    # 2. Divisão estratificada 80/20 sem leakage
+    # 2. Divisão estratificada 80/20 sem leakage (300 registos ficam isolados até ao passo 4)
     X_train, X_test, y_train, y_test, _ = carregar_e_dividir_dados(DATASET_PATH)
 
-    # 3. Treino e afinação (GridSearchCV) + controlo de sobreajustamento
+    # 3. Treino e afinação (5-Fold GridSearchCV só no treino) + controlo de sobreajustamento
     treino_info = treinar_e_afinar_modelos(X_train, y_train, seed=RANDOM_SEED)
     models = treino_info["models"]
     cv_results = treino_info["cv_results"]
 
-    # 4. Avaliação no conjunto de teste isolado (20%)
+    # 4. Avaliação única no conjunto de teste isolado (20%, N=300)
     test_results_raw = avaliar_em_teste(models, X_test, y_test)
     test_results_json = {
         k: {m: v for m, v in vals.items() if m not in ("y_pred", "y_prob")}
         for k, vals in test_results_raw.items()
     }
 
-    # 5. Afinação de limiar via probabilidades OOF (apenas no treino) e validação no teste
+    # 5. Afinação de limiar via probabilidades OOF (apenas no treino!) e validação no teste
+    # PORQUÊ: Baixar o corte de 0.50 para 0.30 (ótimo F2 em CV) corta Falsos Negativos sem tocar no teste antes
     limiar_info = otimizar_limiar_cv(models["Random Forest"], X_train, y_train, treino_info["cv"])
     rf_limiar_test_raw = avaliar_com_limiar_cv(
         models["Random Forest"], X_test, y_test, limiar_info["melhor_limiar_f2"]
@@ -157,6 +158,7 @@ def executar_pipeline_completo() -> dict[str, Any]:
     )
 
     # Promover modelo retreinado e testar novamente o evento 512 (agora conhecido!)
+    # PORQUÊ: Só guarda/promove o novo modelo se o Quality Gate (Recall e F1 em CV) aprovar a atualização
     if retreino_res["aprovado_quality_gate"]:
         monitor.atualizar_modelo(retreino_res["modelo_retreinado"])
     joblib.dump(monitor.model, BEST_MODEL_PATH)

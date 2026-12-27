@@ -73,6 +73,8 @@ INITIAL_KNOWLEDGE_BASE: dict[str, dict[str, Any]] = {
 
 class KnowledgeBase:
     """Interface de leitura e atualização incremental da Base de Conhecimento."""
+    # PORQUÊ separar KB do modelo ML: A Random Forest diz "há risco de falha (0-100%)";
+    # esta KB diz "qual é o procedimento humano validado em 3 passos para esse código".
 
     def __init__(self, path: Path = KNOWLEDGE_BASE_PATH) -> None:
         self.path = Path(path)

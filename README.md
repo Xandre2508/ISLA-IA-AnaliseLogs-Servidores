@@ -33,8 +33,6 @@ ISLA-IA-AnaliseLogs-Servidores/
 │   └── models/best_model.joblib        # Modelo Random Forest vencedor persistido
 ├── tests/
 │   └── test_pipeline.py                # Suite pytest (12 testes unitários/integração)
-└── docs/
-    └── Apresentacao_Final_IA_LogSentinel.pptx
 ```
 
 ---
