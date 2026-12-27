@@ -1,120 +1,92 @@
-# LogSentinel IA — Análise Contínua de Logs de Servidores e Classificação Supervisionada
+# LogSentinel IA — Análise Contínua de Logs e Previsão de Falhas em Servidores
 
-> **Unidade Curricular:** Inteligência Artificial (3.º Ano) — Licenciatura em Engenharia Informática  
-> **Instituição:** ISLA — Instituto Politécnico de Gestão e Tecnologia (Vila Nova de Gaia)  
-> **Estudante:** Alexandre Almeida (`a22505778`)  
-> **Docente:** Prof. Jorge Duque  
-> **Ano Académico:** 2026–2027  
+Projeto desenvolvido no âmbito da unidade curricular de **Inteligência Artificial (3.º Ano — Licenciatura em Engenharia Informática, ISLA Gaia)**.
+
+O sistema combina **Classificação Supervisionada** (Dummy, Regressão Logística e Random Forest regularizada), **Explicabilidade Local/Global (XAI)** e um ciclo **Human-in-the-Loop (HITL)** com proteção anti-poisoning e *Quality Gate* para lidar com códigos de erro inéditos sem interrupção do serviço.
 
 ---
 
-## 1. Enquadramento e Fluxo da Solução
-
-O **LogSentinel IA** é um sistema de Inteligência Artificial supervisionada concebido para correr continuamente num servidor empresarial, analisando em tempo real logs de eventos e telemetria computacional (`hora_atualizacao`, `dia_semana`, `utilizacao_ram`, `carga_cpu`, `freq_warnings_logs`, `codigo_log`).
-
-O motor operacional implementa um ciclo inteligente de decisão e aprendizagem contínua (*Human-in-the-Loop*):
-
-1. **Operação Normal (`codigo_log = 100` e baixa probabilidade):** apenas regista telemetria em auditoria, sem gerar ruído.
-2. **Erro Conhecido (conhecimento já adquirido):** quando o modelo deteta risco de falha para um padrão catalogado na Base de Conhecimento (`data/knowledge_base.json`), a IA **entra imediatamente em contacto com o utilizador final**, apresentando o diagnóstico explicado (XAI) e os passos concretos de resolução.
-3. **Erro Desconhecido / Padrão Inédito:** quando ocorre um código sem solução catalogada ou previsão na zona cinzenta de incerteza, o sistema **guarda integralmente o log bruto e metadados** em `data/unknown_logs_queue.jsonl` e **envia um alerta à equipa humana** para investigar a causa raiz e encontrar a solução.
-4. **Retreinamento Contínuo (*Human-in-the-Loop*):** após os engenheiros validarem o rótulo e registarem a solução encontrada, o módulo `src/human_retraining.py` valida a integridade contra *data poisoning* (limites físicos + hash **SHA-256**), atualiza a Base de Conhecimento, retreina a Random Forest com validação por *Quality Gate* e promove o modelo evoluído para produção — passando a resolver automaticamente futuras recorrências desse erro junto do utilizador final.
-
-![Arquitetura e Fluxo Contínuo](outputs/figures/fig1_arquitetura_fluxo.png)
-
----
-
-## 2. Estrutura do Repositório
+## Estrutura Minimalista para Demonstração
 
 ```text
 ISLA-IA-AnaliseLogs-Servidores/
+├── demo.py                             # Demonstração ao vivo passo-a-passo (do Estado 0)
 ├── config/
-│   └── settings.py                  # Hiperparâmetros, limiares, semente (42) e caminhos
-├── data/
-│   ├── logs_servidor.csv            # Dataset estruturado (N = 1500 registos, 0 nulos)
-│   ├── knowledge_base.json          # Base de Conhecimento com erros e soluções para o utilizador final
-│   ├── unknown_logs_queue.jsonl     # Fila persistente de logs desconhecidos para análise humana
-│   └── human_resolved_logs.csv      # Registos validados por humanos incorporados no retreino
-├── docs/
-│   ├── Apresentacao_LogSentinel_IA.pptx             # Apresentação completa do projeto (12 slides)
-│   ├── Auditoria_Conformidade_PDF_Enunciado.docx    # Auditoria em formato Word (.docx)
-│   ├── Auditoria_Conformidade_PDF_Enunciado.md      # Auditoria face ao PDF preliminar e enunciado
-│   ├── Relatorio_Tecnico_LogSentinel_IA.docx        # Relatório técnico completo em formato Word (.docx)
-│   ├── Relatorio_Tecnico_LogSentinel_IA.md          # Relatório técnico-científico completo
-│   ├── arquitetura_e_fluxo.md                       # Detalhe técnico das 5 camadas do sistema
-│   └── guiao_apresentacao.md                        # Guião completo da apresentação do projeto (12 slides)
-├── outputs/
-│   ├── figures/                     # 8 gráficos e diagrama gerados automaticamente
-│   ├── metrics/                     # experiment_summary.json e monitor_audit.jsonl
-│   └── models/                      # Modelo treinado (.joblib, gerado localmente na execução)
+│   └── settings.py                     # Hiperparâmetros, limiares CV/HITL e caminhos
 ├── src/
-│   ├── dataset_generator.py         # Geração reprodutível do dataset e stream de produção
-│   ├── preprocessing.py             # Auditoria SHA-256, split estratificado 80/20 e ColumnTransformer
-│   ├── modeling.py                  # Baseline (Dummy), Reg. Logística e Random Forest (GridSearchCV)
-│   ├── evaluation.py                # Métricas CV/Teste, threshold tuning, análise de erros, XAI e figuras
-│   ├── knowledge_base.py            # Gestão CRUD da Base de Conhecimento
-│   ├── monitor_engine.py            # Motor contínuo de análise e notificação ao utilizador final
-│   ├── human_retraining.py          # Ciclo HITL anti-poisoning e retreinamento com Quality Gate
-│   └── main.py                      # Orquestrador CLI completo do ciclo CRISP-DM
+│   ├── dataset_generator.py            # Geração reprodutível do corpus histórico e stream
+│   ├── preprocessing.py                # Auditoria SHA-256, split 80/20 e ColumnTransformer
+│   ├── modeling.py                     # 5-Fold GridSearchCV (Baseline, Reg. Logística, RF)
+│   ├── evaluation.py                   # Métricas finais, limiar CV (F2), XAI e figuras
+│   ├── knowledge_base.py               # Gestão persistente da Base de Conhecimento (JSON)
+│   ├── monitor_engine.py               # Motor contínuo LogMonitorAI + auditoria JSONL
+│   ├── human_retraining.py             # Retreino HITL, anti-poisoning e Quality Gate
+│   └── main.py                         # Pipeline científica completa (N=1500, teste N=300)
+├── data/
+│   ├── logs_servidor.csv               # Corpus histórico gerado (1 500 registos)
+│   ├── knowledge_base.json             # Base de Conhecimento de falhas conhecidas
+│   ├── unknown_logs_queue.jsonl        # Fila de eventos desconhecidos/zona cinzenta
+│   └── human_resolved_logs.csv         # Histórico auditado de validações humanas
+├── outputs/
+│   ├── figures/                        # Figuras experimentais (fig1 a fig8)
+│   ├── metrics/                        # experiment_summary.json e monitor_audit.jsonl
+│   └── models/best_model.joblib        # Modelo Random Forest vencedor persistido
 ├── tests/
-│   └── test_pipeline.py             # Suite de 12 testes automatizados (pytest)
-├── LICENSE                          # Licença MIT
-├── pyproject.toml                   # Configuração pytest
-└── requirements.txt                 # Dependências Python
+│   └── test_pipeline.py                # Suite pytest (12 testes unitários/integração)
+└── docs/
+    └── Apresentacao_Final_IA_LogSentinel.pptx
 ```
 
 ---
 
-## 3. Resultados Experimentais (Reproduzíveis)
+## Passo-a-Passo: Como Fazer a Demo do 0
 
-Avaliação no conjunto de teste isolado (**20%, N = 300**, semente `42`), após validação cruzada estratificada (`5-Fold StratifiedKFold`) e afinação de hiperparâmetros via `GridSearchCV`:
+### 1. Preparar o ambiente na pasta do projeto
 
-| Modelo | Accuracy | Precision | Recall | F1-Score | F2-Score | ROC-AUC | PR-AUC | FN (Crítico) | FP |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Baseline (DummyClassifier)** | 68,67% | 28,36% | 29,23% | 28,79% | 29,05% | 0,5440 | 0,2362 | 46 | 48 |
-| **Regressão Logística (Afinada)** | 90,33% | 82,14% | 70,77% | 76,03% | 72,78% | 0,9563 | 0,8943 | 19 | 10 |
-| **Random Forest (Afinada, 0,50)** | **93,33%** | **92,45%** | 75,38% | **83,05%** | 78,27% | **0,9662** | **0,9171** | 16 | **4** |
-| **Random Forest (Limiar CV 0,30)** | 91,00% | 78,79% | **80,00%** | 79,39% | **79,75%** | 0,9662 | 0,9171 | **13** | 14 |
-
-- **Controlo de Sobreajustamento:** A Random Forest sem restrições apresentou *gap* `Treino − CV` de **0,1921** em F1 (`1,0000` treino vs. `0,8079` CV); a regularização via `GridSearchCV` (`max_depth=8`, `min_samples_leaf=3`, `min_samples_split=4`) reduziu esse *gap* em **69,6%** para **0,0584**, elevando o F1 em CV para **0,8224**.
-- **Afinação de Limiar (F2-Score em CV):** A redução do limiar operacional para `0,30` em validação cruzada atinge **85,06% de Recall** em CV (`75,51%` Precision) e eleva o Recall no teste isolado de **75,38% → 80,00%** (reduzindo Falsos Negativos críticos de `16 → 13`).
-- **Ciclo de Retreinamento HITL (validação *out-of-fold* 5-Fold CV):** Após escalamento e análise humana de códigos inéditos (`512` e `618`), o modelo incorporou **+57 registos validados**, elevou o Recall médio em CV de **0,7792 → 0,8079** (F1 `0,8252 → 0,8446`) e aumentou a cobertura *out-of-fold* dos novos erros de **0% → 100%**.
-
----
-
-## 4. Instruções de Reprodução
-
-### Pré-requisitos
-- Python 3.12 (recomendado no Windows; o projeto inclui *fallback* vetorial em Matplotlib caso o Graphviz `dot` não esteja instalado)
-
-### Instalação e Execução (Windows PowerShell)
+Se estiver num terminal novo em `ISLA-IA-AnaliseLogs-Servidores`:
 
 ```powershell
-git clone https://github.com/Xandre2508/ISLA-IA-AnaliseLogs-Servidores.git
-cd ISLA-IA-AnaliseLogs-Servidores
-
-# Se já tiver um ambiente .venv em Python 3.12 configurado:
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-
-# Executar a suíte de 12 testes unitários e de integração
-.\.venv\Scripts\python.exe -m pytest -v
-
-# Executar todo o pipeline CRISP-DM, afinação, análise de erros, XAI, monitor contínuo e retreinamento HITL
-.\.venv\Scripts\python.exe -m src.main
-```
-
-### Instalação e Execução (Linux / macOS)
-
-```bash
-git clone https://github.com/Xandre2508/ISLA-IA-AnaliseLogs-Servidores.git
-cd ISLA-IA-AnaliseLogs-Servidores
-
-python3 -m venv .venv
-source .venv/bin/activate
+# Caso ainda não exista .venv:
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-
-# Executar os testes e todo o pipeline CRISP-DM
-pytest -v
-python3 -m src.main
 ```
 
-Os resultados estruturados são guardados em `outputs/metrics/experiment_summary.json` e todas as 8 figuras em `outputs/figures/`.
+Se `.venv` já existir, basta ativar:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+### 2. Executar a pipeline científica completa do 0 (opcional ou para mostrar o treino)
+
+```powershell
+python -m src.main
+```
+
+Este comando regenera o dataset (`N=1500`), verifica o `SHA-256`, afina os modelos em `5-Fold CV`, avalia no conjunto de teste selado (`N=300`), aplica o limiar ótimo (`0.30`), gera os gráficos em `outputs/figures/` e grava `outputs/models/best_model.joblib`.
+
+Para validar todos os testes automatizados (incluindo proteção *anti-poisoning*):
+
+```powershell
+pytest -v
+```
+
+### 3. Executar a Demonstração Interativa Ao Vivo (`demo.py`)
+
+```powershell
+python demo.py
+```
+
+O guião percorre automaticamente 5 fases (avançando com `ENTER`):
+- **Fase 0 — Estado Inicial Limpo:** Repõe `data/knowledge_base.json` apenas para `{204, 307, 409}` e limpa filas pendentes.
+- **Fase 1 — Operação Normal (`100`):** RAM 38%, CPU 32% → IA regista `OPERACAO_NORMAL_MONITORIZADA`.
+- **Fase 2 — Erro Conhecido (`204`):** RAM 92%, CPU 81%, 14 warnings → IA calcula fatores XAI (`+pp no risco`) e envia os 3 passos de resolução ao utilizador final.
+- **Fase 3 — Erro Inédito (ex.: `707` ou outro código digitado em aula):** O `OneHotEncoder(handle_unknown='ignore')` não falha; a IA deteta o risco elevado e código fora da KB → **não inventa solução**, guarda o log em `data/unknown_logs_queue.jsonl` e envia `[ALERTA ENGENHARIA]` com explicação XAI.
+- **Fase 4 — Validação Humana + Retreino HITL:** Lê a fila pendente, valida anti-poisoning, executa novo treino e só promove o modelo após aprovação no **Quality Gate**.
+- **Fase 5 — Reincidência do Código `707`:** O mesmo erro volta a ocorrer e é agora resolvido **automaticamente** junto do utilizador final!
+
+**Atalhos úteis para a apresentação:**
+- `python demo.py --auto` — Corre as 5 fases de seguida sem pausas.
+- `python demo.py --do-zero` — Re-executa todo o treino (`src.main`) de raiz e inicia logo a demo.
+- `python demo.py --reset` — Limpa filas e repõe a KB ao Estado 0 entre demonstrações.

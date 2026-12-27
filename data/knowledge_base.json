@@ -41,32 +41,18 @@
     "origem": "historico_inicial",
     "data_aprendizagem": "2026-11-11T10:00:00Z"
   },
-  "512": {
-    "codigo_log": "512",
-    "titulo": "Falha de Handshake TLS / Certificado Expirado na API Interna",
+  "9999": {
+    "codigo_log": "9999",
+    "titulo": "Falha Crítica de Montagem NFS / Partilha Corporativa (Código 9999)",
     "severidade": "CRÍTICA",
-    "causa_raiz": "Certificado mTLS do serviço interno expirou após rotação automática incompleta.",
-    "mensagem_utilizador_final": "Identificámos uma falha de segurança/certificado TLS (Código 512) aprendida recentemente pela nossa equipa técnica. Siga estes passos para restabelecer o acesso:",
+    "causa_raiz": "Perda temporária de montagem de rede corporativa sob pico de RAM e avisos.",
+    "mensagem_utilizador_final": "Detetámos uma falha conhecida aprendida pela engenharia (Código 9999). Siga os passos abaixo:",
     "passos_solucao": [
-      "1. Executar 'Atualizar Certificados Corporativos' no cliente ou reiniciar a sessão VPN.",
-      "2. Limpar a cache de tokens de autenticação da aplicação.",
-      "3. Caso o erro persista após 1 minuto, reabrir a aplicação em modo de sincronização segura."
+      "1. Guardar ficheiros locais pendentes no Ambiente de Trabalho.",
+      "2. Executar 'Reconectar Unidades de Rede' na ferramenta corporativa.",
+      "3. Aguardar 30 segundos e validar o acesso às pastas partilhadas."
     ],
     "origem": "analise_humana_hitl",
-    "data_aprendizagem": "2026-11-29T20:48:01.224924Z"
-  },
-  "618": {
-    "codigo_log": "618",
-    "titulo": "Saturação Crítica de Fila de Escrita em Disco NVMe",
-    "severidade": "ALTA",
-    "causa_raiz": "Operações concorrentes de indexação e backup noturno saturaram o barramento I/O.",
-    "mensagem_utilizador_final": "Detetámos um bloqueio de escrita em disco (Código 618), agora já catalogado no nosso sistema. Aplique as instruções abaixo para evitar lentidão ou falhas:",
-    "passos_solucao": [
-      "1. Pausar temporariamente transferências ou exportações de ficheiros pesados.",
-      "2. Aguardar 60 segundos pela conclusão automática da fila de I/O.",
-      "3. Validar que o estado do armazenamento regressou ao normal antes de gravar novos relatórios."
-    ],
-    "origem": "analise_humana_hitl",
-    "data_aprendizagem": "2026-11-29T20:48:01.225925Z"
+    "data_aprendizagem": "2026-12-27T16:34:34.443470Z"
   }
 }
