@@ -484,12 +484,14 @@ def gerar_diagrama_arquitetura(output_path: Path) -> None:
         retrain -> user [label=" Conhecimento Adquirido", style=dotted, color="#2E7D32"];
     }
     '''
-    dot_path = output_path.with_suffix(".dot")
-    dot_path.write_text(dot_source, encoding="utf-8")
     dot_bin = shutil.which("dot")
     if dot_bin:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
-            [dot_bin, "-Tpng", "-Gdpi=200", str(dot_path), "-o", str(output_path)],
+            [dot_bin, "-Tpng", "-Gdpi=200", "-o", str(output_path)],
+            input=dot_source,
+            text=True,
+            encoding="utf-8",
             check=True,
         )
     else:

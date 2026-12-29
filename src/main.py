@@ -92,11 +92,12 @@ RESOLUCOES_HUMANAS_EXEMPLO: dict[str, dict[str, Any]] = {
 }
 
 
-def executar_pipeline_completo() -> dict[str, Any]:
+def executar_pipeline_completo(gerar_figuras: bool = False) -> dict[str, Any]:
     """Executa todo o pipeline experimental e operacional, devolvendo o sumário."""
     METRICS_DIR.mkdir(parents=True, exist_ok=True)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    if gerar_figuras:
+        FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     if AUDIT_LOG_PATH.exists():
         AUDIT_LOG_PATH.unlink()
 
@@ -167,26 +168,28 @@ def executar_pipeline_completo() -> dict[str, Any]:
     evento_512_repetido["evento_id"] = "LIVE-2026-204-RECORRENTE"
     decisao_pos_retreino = monitor.processar_evento(evento_512_repetido)
 
-    # 9. Gerar figuras limpas para relatório e repositório
+    # 9. Geração de figuras desativada por omissão (ativável com gerar_figuras=True)
     retreino_metrics = {
         k: v for k, v in retreino_res.items() if k != "modelo_retreinado"
     }
-    figuras = gerar_todas_figuras(
-        models=models,
-        unconstrained_info=treino_info["unconstrained_rf"],
-        cv_results=cv_results,
-        test_results=test_results_raw,
-        xai_info=xai_info,
-        error_analysis=error_analysis,
-        retraining_summary=retreino_metrics,
-        X_train=X_train,
-        y_train=y_train,
-        X_test=X_test,
-        y_test=y_test,
-        figures_dir=FIGURES_DIR,
-        limiar_info=limiar_info,
-        rf_limiar_test=rf_limiar_test_raw,
-    )
+    figuras: dict[str, Path] = {}
+    if gerar_figuras:
+        figuras = gerar_todas_figuras(
+            models=models,
+            unconstrained_info=treino_info["unconstrained_rf"],
+            cv_results=cv_results,
+            test_results=test_results_raw,
+            xai_info=xai_info,
+            error_analysis=error_analysis,
+            retraining_summary=retreino_metrics,
+            X_train=X_train,
+            y_train=y_train,
+            X_test=X_test,
+            y_test=y_test,
+            figures_dir=FIGURES_DIR,
+            limiar_info=limiar_info,
+            rf_limiar_test=rf_limiar_test_raw,
+        )
 
     # 10. Guardar artefactos de métricas para reprodutibilidade e auditoria
     relatorio_metricas = {

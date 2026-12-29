@@ -1,90 +1,90 @@
 # LogSentinel IA — Análise Contínua de Logs e Previsão de Falhas em Servidores
 
-Projeto desenvolvido no âmbito da unidade curricular de **Inteligência Artificial (3.º Ano — Licenciatura em Engenharia Informática, ISLA Gaia)**.
+Projeto desenvolvido no âmbito da unidade curricular de **Inteligência Artificial (3.º Ano — Licenciatura em Engenharia Informática, ISLA Gaia)** por **Alexandre Almeida** (Docente: Prof. Jorge Duque).
 
-O sistema combina **Classificação Supervisionada** (Dummy, Regressão Logística e Random Forest regularizada), **Explicabilidade Local/Global (XAI)** e um ciclo **Human-in-the-Loop (HITL)** com proteção anti-poisoning e *Quality Gate* para lidar com códigos de erro inéditos sem interrupção do serviço.
+O sistema implementa uma solução ponta-a-ponta de **Classificação Supervisionada** (Dummy, Regressão Logística e Random Forest regularizada), **Explicabilidade Global e Local (XAI)** e **Retreinamento Contínuo Human-in-the-Loop (HITL)** com validação *anti-poisoning* e *Quality Gate*.
 
 ---
 
-## Estrutura Minimalista para Demonstração
+## Estrutura do Repositório
 
 ```text
 ISLA-IA-AnaliseLogs-Servidores/
-├── demo.py                             # Demonstração ao vivo passo-a-passo (do Estado 0)
 ├── config/
-│   └── settings.py                     # Hiperparâmetros, limiares CV/HITL e caminhos
+│   └── settings.py                     # Caminhos, semente (42), limiares e esquema de variáveis
 ├── src/
-│   ├── dataset_generator.py            # Geração reprodutível do corpus histórico e stream
+│   ├── __init__.py
+│   ├── dataset_generator.py            # Geração determinística do corpus e fluxo de produção
 │   ├── preprocessing.py                # Auditoria SHA-256, split 80/20 e ColumnTransformer
-│   ├── modeling.py                     # 5-Fold GridSearchCV (Baseline, Reg. Logística, RF)
-│   ├── evaluation.py                   # Métricas finais, limiar CV (F2), XAI e figuras
+│   ├── modeling.py                     # Validação cruzada 5-Fold GridSearchCV (Baseline, LR, RF)
+│   ├── evaluation.py                   # Métricas no teste isolado (N=300), limiar CV (F2), XAI e gráficos
 │   ├── knowledge_base.py               # Gestão persistente da Base de Conhecimento (JSON)
-│   ├── monitor_engine.py               # Motor contínuo LogMonitorAI + auditoria JSONL
-│   ├── human_retraining.py             # Retreino HITL, anti-poisoning e Quality Gate
-│   └── main.py                         # Pipeline científica completa (N=1500, teste N=300)
+│   ├── monitor_engine.py               # Motor contínuo LogMonitorAI + auditoria JSONL (SHA-256)
+│   ├── human_retraining.py             # Ciclo HITL, proteção anti-poisoning e Quality Gate
+│   └── main.py                         # Ponto de entrada único do pipeline completo
 ├── data/
-│   ├── logs_servidor.csv               # Corpus histórico gerado (1 500 registos)
-│   ├── knowledge_base.json             # Base de Conhecimento de falhas conhecidas
-│   ├── unknown_logs_queue.jsonl        # Fila de eventos desconhecidos/zona cinzenta
-│   └── human_resolved_logs.csv         # Histórico auditado de validações humanas
+│   ├── logs_servidor.csv               # Corpus histórico rotulado (1 500 registos sintéticos)
+│   ├── knowledge_base.json             # Base de Conhecimento de falhas catalogadas
+│   ├── unknown_logs_queue.jsonl        # Fila de logs desconhecidos / zona cinzenta para análise humana
+│   └── human_resolved_logs.csv         # Histórico validado de resoluções humanas
 ├── outputs/
-│   ├── figures/                        # Figuras experimentais (fig1 a fig8)
+│   ├── figures/                        # Gráficos experimentais (fig1 a fig8)
 │   ├── metrics/                        # experiment_summary.json e monitor_audit.jsonl
 │   └── models/best_model.joblib        # Modelo Random Forest vencedor persistido
 ├── tests/
-│   └── test_pipeline.py                # Suite pytest (12 testes unitários/integração)
+│   └── test_pipeline.py                # Suíte automatizada pytest (12 testes)
+├── LICENSE                             # Licença MIT
+├── pyproject.toml                      # Configuração do pytest
+└── requirements.txt                    # Dependências Python
 ```
 
 ---
 
-## Passo-a-Passo: Como Fazer a Demo do 0
+## Requisitos e Instalação
 
-### 1. Preparar o ambiente na pasta do projeto
+Requer **Python 3.10+** (testado em Python 3.12).
 
-Se estiver num terminal novo em `ISLA-IA-AnaliseLogs-Servidores`:
-
+### Windows (PowerShell)
 ```powershell
-# Caso ainda não exista .venv:
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-Se `.venv` já existir, basta ativar:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
+### Linux / macOS
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 ```
 
-### 2. Executar a pipeline científica completa do 0 (opcional ou para mostrar o treino)
+---
 
+## Como Executar e Validar
+
+### 1. Executar o Pipeline Completo
 ```powershell
 python -m src.main
 ```
+Este comando executa sequencialmente:
+1. Auditoria de qualidade e assinatura `SHA-256` sobre `data/logs_servidor.csv` (`N = 1500`).
+2. Divisão estratificada `80% / 20%` (`1200` treino / `300` teste isolado) sem *data leakage*.
+3. Treino e afinação em `5-Fold StratifiedKFold` (`Baseline Dummy`, `Regressão Logística` e `Random Forest` regularizada) e controlo de *overfitting*.
+4. Avaliação única no conjunto de teste isolado (`N = 300`) com limiar padrão (`0.50`) e limiar CV (`0.30`, otimizado em *out-of-fold* por $F_2$-Score).
+5. Cálculo de XAI global (*Permutation Importance*, *Gini*, *Odds Ratios*) e local contrafactual.
+6. Simulação do agente contínuo `LogMonitorAI`, escalamento de códigos inéditos (`512`, `618`), retreinamento HITL com *Quality Gate* e validação de reincidência.
+7. Exportação das métricas em `outputs/metrics/experiment_summary.json`, auditoria em `outputs/metrics/monitor_audit.jsonl` e modelo em `outputs/models/best_model.joblib` (a geração automática de figuras em `outputs/figures/` está desativada por omissão; ativável via `executar_pipeline_completo(gerar_figuras=True)`).
 
-Este comando regenera o dataset (`N=1500`), verifica o `SHA-256`, afina os modelos em `5-Fold CV`, avalia no conjunto de teste selado (`N=300`), aplica o limiar ótimo (`0.30`), gera os gráficos em `outputs/figures/` e grava `outputs/models/best_model.joblib`.
-
-Para validar todos os testes automatizados (incluindo proteção *anti-poisoning*):
-
+### 2. Executar os Testes Automatizados (`pytest`)
 ```powershell
 pytest -v
 ```
+Valida os **12 testes** em `tests/test_pipeline.py` (integridade do dataset, superação da baseline, controlo de *overfitting*, ciclo completo HITL, `5` cenários parametrizados de bloqueio a *data poisoning*, determinismo `SHA-256`/`crc32`, códigos inéditos no `OneHotEncoder` e XAI/limiar CV).
 
-### 3. Executar a Demonstração Interativa Ao Vivo (`demo.py`)
+---
 
-```powershell
-python demo.py
-```
+## Dados, Licença e Privacidade
 
-O guião lê um fluxo contínuo de **10 logs em tempo real**, mostrando cada linha e parando automaticamente nos erros:
-- **Estado 0:** Repõe `data/knowledge_base.json` apenas para `{204, 307, 409}` e limpa filas pendentes.
-- **Logs normais (`100`):** Passam em fluxo contínuo (`[NORMAL] Auditoria registada`).
-- **Erro conhecido (`204`, `307`):** Para e mostra o diagnóstico XAI (`+pp no risco`) + os 3 passos enviados ao utilizador final.
-- **Erro inédito (`707` ou outro código/métricas escritas em aula):** Para o stream, guarda o log em `data/unknown_logs_queue.jsonl`, envia `[ALERTA ENGENHARIA]` e pede-te ao vivo o **título, causa raiz, severidade e passos** → executa o retreino **HITL + Quality Gate**.
-- **Retoma & Reincidência (`707`):** Retoma a leitura dos próximos logs e resolve **automaticamente** a reincidência com a causa raiz e passos que escreveste!
-
-**Atalhos úteis para a apresentação:**
-- `python demo.py --auto` — Corre todo o stream e o HITL de seguida sem pausas.
-- `python demo.py --csv 15` — Lê e classifica os primeiros 15 logs reais de `data/logs_servidor.csv`.
-- `python demo.py --do-zero` — Re-executa todo o treino (`src.main`) de raiz antes do stream.
-- `python demo.py --reset` — Limpa filas e repõe a KB ao Estado 0 entre demonstrações.
+- **Dados:** O ficheiro `data/logs_servidor.csv` é um dataset sintético determinístico (`RANDOM_SEED = 42`), incluído diretamente no repositório para reprodutibilidade integral.
+- **Privacidade e Segurança:** Não existem chaves, credenciais, tokens nem dados pessoais reais no código ou nos dados (os endereços de utilizador usados na simulação operacional são fictícios `@empresa.pt` e excluídos das variáveis de treino).
+- **Licença:** Disponibilizado sob licença **MIT** ([LICENSE](LICENSE)).

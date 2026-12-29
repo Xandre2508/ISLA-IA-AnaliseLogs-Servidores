@@ -688,14 +688,5 @@
       "Código de evento de falha/anomalia (512) [+38.9 pp no risco]"
     ]
   },
-  "figuras_geradas": {
-    "fig1_arquitetura_fluxo": "outputs/figures/fig1_arquitetura_fluxo.png",
-    "fig2_comparacao_modelos": "outputs/figures/fig2_comparacao_modelos.png",
-    "fig3_matrizes_confusao": "outputs/figures/fig3_matrizes_confusao.png",
-    "fig4_curvas_roc_pr": "outputs/figures/fig4_curvas_roc_pr.png",
-    "fig5_curvas_aprendizagem_overfitting": "outputs/figures/fig5_curvas_aprendizagem_overfitting.png",
-    "fig6_xai_importancia": "outputs/figures/fig6_xai_importancia.png",
-    "fig7_analise_erros_e_retreino": "outputs/figures/fig7_analise_erros_e_retreino.png",
-    "fig8_limiar_cv_teste": "outputs/figures/fig8_limiar_cv_teste.png"
-  }
+  "figuras_geradas": {}
 }
