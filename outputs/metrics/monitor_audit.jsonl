@@ -1,7 +1,7 @@
-{"evento_id": "LIVE-2026-101", "codigo_log": "100", "prob_falha": 0.0199, "acao": "OPERACAO_NORMAL_MONITORIZADA", "timestamp_decisao": "2026-12-29T16:00:21.575662Z"}
-{"evento_id": "LIVE-2026-102", "codigo_log": "204", "prob_falha": 0.9497, "acao": "SOLUCAO_ENVIADA_UTILIZADOR_FINAL", "timestamp_decisao": "2026-12-29T16:00:21.614209Z"}
-{"evento_id": "LIVE-2026-103", "codigo_log": "307", "prob_falha": 0.9232, "acao": "SOLUCAO_ENVIADA_UTILIZADOR_FINAL", "timestamp_decisao": "2026-12-29T16:00:21.651139Z"}
-{"evento_id": "LIVE-2026-104", "codigo_log": "512", "prob_falha": 0.9076, "acao": "ESCALADO_HUMANO_LOG_GUARDADO", "timestamp_decisao": "2026-12-29T16:00:21.689858Z"}
-{"evento_id": "LIVE-2026-105", "codigo_log": "618", "prob_falha": 0.9028, "acao": "ESCALADO_HUMANO_LOG_GUARDADO", "timestamp_decisao": "2026-12-29T16:00:21.729918Z"}
-{"evento_id": "LIVE-2026-106", "codigo_log": "999", "prob_falha": 0.0677, "acao": "ESCALADO_HUMANO_LOG_GUARDADO", "timestamp_decisao": "2026-12-29T16:00:21.767663Z"}
-{"evento_id": "LIVE-2026-204-RECORRENTE", "codigo_log": "512", "prob_falha": 0.9798, "acao": "SOLUCAO_ENVIADA_UTILIZADOR_FINAL", "timestamp_decisao": "2026-12-29T16:00:24.082680Z"}
+{"evento_id": "LIVE-2026-101", "codigo_log": "100", "prob_falha": 0.0199, "acao": "OPERACAO_NORMAL_MONITORIZADA", "timestamp_decisao": "2026-12-29T16:09:24.494903Z"}
+{"evento_id": "LIVE-2026-102", "codigo_log": "204", "prob_falha": 0.9497, "acao": "SOLUCAO_ENVIADA_UTILIZADOR_FINAL", "timestamp_decisao": "2026-12-29T16:09:24.535947Z"}
+{"evento_id": "LIVE-2026-103", "codigo_log": "307", "prob_falha": 0.9232, "acao": "SOLUCAO_ENVIADA_UTILIZADOR_FINAL", "timestamp_decisao": "2026-12-29T16:09:24.576502Z"}
+{"evento_id": "LIVE-2026-104", "codigo_log": "512", "prob_falha": 0.9076, "acao": "ESCALADO_HUMANO_LOG_GUARDADO", "timestamp_decisao": "2026-12-29T16:09:24.617544Z"}
+{"evento_id": "LIVE-2026-105", "codigo_log": "618", "prob_falha": 0.9028, "acao": "ESCALADO_HUMANO_LOG_GUARDADO", "timestamp_decisao": "2026-12-29T16:09:24.658105Z"}
+{"evento_id": "LIVE-2026-106", "codigo_log": "999", "prob_falha": 0.0677, "acao": "ESCALADO_HUMANO_LOG_GUARDADO", "timestamp_decisao": "2026-12-29T16:09:24.697662Z"}
+{"evento_id": "LIVE-2026-204-RECORRENTE", "codigo_log": "512", "prob_falha": 0.9798, "acao": "SOLUCAO_ENVIADA_UTILIZADOR_FINAL", "timestamp_decisao": "2026-12-29T16:09:26.867295Z"}
