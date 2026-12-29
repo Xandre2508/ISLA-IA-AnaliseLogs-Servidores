@@ -22,10 +22,11 @@ from sklearn.metrics import (
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from sklearn.pipeline import Pipeline
 
-# DE ONDE VÊM: `FEATURE_COLUMNS` e `RANDOM_SEED` vêm de `config/settings.py`
+# De onde vêm: `FEATURE_COLUMNS` (as 6 variáveis) e `RANDOM_SEED` (42) vêm de `config/settings.py`
 from config.settings import FEATURE_COLUMNS, RANDOM_SEED
 
-# Estado de referência normal usado na explicação local (XAI contrafactual por oclusão)
+# O que faz: Valores típicos de um servidor em rotina calma ("estado normal de referência")
+# Porquê: Usados na explicação local (XAI contrafactual) para medir quanto cada variável altera a probabilidade
 _BASELINE_OCLUSAO_ROTINA: dict[str, Any] = {
     "hora_atualizacao": 12,
     "dia_semana": 2,
@@ -35,6 +36,7 @@ _BASELINE_OCLUSAO_ROTINA: dict[str, Any] = {
     "codigo_log": "100",
 }
 
+# Mapa para converter nomes técnicos das colunas em nomes legíveis para o utilizador final
 _NOMES_LEGIVEIS_XAI: dict[str, str] = {
     "utilizacao_ram": "Utilização de RAM",
     "carga_cpu": "Carga de CPU",
@@ -50,27 +52,24 @@ def _calcular_metricas_classificacao(
     y_pred: np.ndarray,
     y_prob: np.ndarray,
 ) -> dict[str, Any]:
-    """Calcula Accuracy, Precision, Recall, F1, F2, ROC-AUC, PR-AUC, Brier Score e Matriz Confusão.
-
-    DE ONDE VÊM:
-    - `y_test`: rótulos reais dos 300 registos isolados (`carregar_e_dividir_dados`).
-    - `y_pred` e `y_prob`: classes previstas (0/1) e probabilidades [0..1] do modelo avaliado.
-    """
+    """Calcula todas as métricas de classificação e a matriz de confusão."""
+    # O que faz: Extrai os 4 quadrantes da matriz de confusão (TN, FP, FN, TP) comparando real vs previsto
+    # De onde vêm: `y_test` vem do split 20% isolado; `y_pred` (0/1) e `y_prob` (0.0..1.0) vêm do modelo
     tn, fp, fn, tp = confusion_matrix(y_test, y_pred, labels=[0, 1]).ravel()
     return {
-        "accuracy": float(accuracy_score(y_test, y_pred)),
-        "precision": float(precision_score(y_test, y_pred, zero_division=0)),
-        "recall": float(recall_score(y_test, y_pred, zero_division=0)),
-        "f1": float(f1_score(y_test, y_pred, zero_division=0)),
-        "f2": float(fbeta_score(y_test, y_pred, beta=2, zero_division=0)),
-        "roc_auc": float(roc_auc_score(y_test, y_prob)),
-        "pr_auc": float(average_precision_score(y_test, y_prob)),
-        "brier_score": float(brier_score_loss(y_test, y_prob)),
+        "accuracy": float(accuracy_score(y_test, y_pred)),          # % global de acertos
+        "precision": float(precision_score(y_test, y_pred, zero_division=0)),  # Dos alertas dados, quantos eram reais
+        "recall": float(recall_score(y_test, y_pred, zero_division=0)),        # Das falhas reais, quantas apanhou
+        "f1": float(f1_score(y_test, y_pred, zero_division=0)),     # Equilíbrio Precision/Recall
+        "f2": float(fbeta_score(y_test, y_pred, beta=2, zero_division=0)),     # Prioriza Recall
+        "roc_auc": float(roc_auc_score(y_test, y_prob)),            # Separação global em todos os cortes
+        "pr_auc": float(average_precision_score(y_test, y_prob)),   # Qualidade sob classes desbalanceadas
+        "brier_score": float(brier_score_loss(y_test, y_prob)),     # Calibração das probabilidades (menor = melhor)
         "log_loss": float(log_loss(y_test, np.clip(y_prob, 1e-15, 1 - 1e-15), labels=[0, 1])),
-        "tp": int(tp),
-        "fn": int(fn),
-        "fp": int(fp),
-        "tn": int(tn),
+        "tp": int(tp),  # Falha real apanhada
+        "fn": int(fn),  # Falha real que escapou (pior erro!)
+        "fp": int(fp),  # Falso alarme
+        "tn": int(tn),  # Normal previsto como normal
         "y_pred": y_pred,
         "y_prob": y_prob,
     }
@@ -81,14 +80,12 @@ def avaliar_em_teste(
     X_test: pd.DataFrame,
     y_test: pd.Series,
 ) -> dict[str, dict[str, Any]]:
-    """Avalia Baseline, Regressão Logística e Random Forest nos 300 registos isolados (corte 0.50).
-
-    DE ONDE VÊM: `models` vem de `treinar_e_afinar_modelos()`; `X_test`/`y_test` vêm do split 80/20.
-    """
+    """Avalia os 3 modelos nos 300 registos isolados usando o corte padrão de 0.50."""
+    # De onde vêm: `models` vem de `treinar_e_afinar_modelos()` (`src/modeling.py`); `X_test`/`y_test` do split 80/20
     resultados: dict[str, dict[str, Any]] = {}
     for nome, pipe in models.items():
-        y_pred = pipe.predict(X_test)
-        y_prob = pipe.predict_proba(X_test)[:, 1]
+        y_pred = pipe.predict(X_test)               # Previsão binária (corte 0.50)
+        y_prob = pipe.predict_proba(X_test)[:, 1]   # Probabilidade de ser classe 1 (Falha)
         resultados[nome] = _calcular_metricas_classificacao(y_test, y_pred, y_prob)
     return resultados
 
@@ -99,10 +96,10 @@ def avaliar_com_limiar_cv(
     y_test: pd.Series,
     limiar: float,
 ) -> dict[str, Any]:
-    """Aplica ao teste isolado o limiar operacional (0.30) escolhido exclusivamente em CV.
-
-    PORQUÊ: Reduz Falsos Negativos (falhas não detetadas) face ao limiar padrão 0.50.
-    """
+    """Aplica ao teste isolado um limiar operacional (ex.: 0.30) definido apenas em CV."""
+    # O que faz: Converte probabilidade em 0/1 usando `>= limiar` em vez de `>= 0.50`
+    # De onde vem: `limiar` vem de `otimizar_limiar_cv()` (calculado só no treino, zero data leakage)
+    # Porquê: Atua logo aos 30% de risco, reduzindo falhas omitidas (FN: 16 -> 13)
     y_prob = model.predict_proba(X_test)[:, 1]
     y_pred = (y_prob >= limiar).astype(int)
     metricas = _calcular_metricas_classificacao(y_test, y_pred, y_prob)
@@ -116,12 +113,9 @@ def otimizar_limiar_cv(
     y_train: pd.Series,
     cv: StratifiedKFold,
 ) -> dict[str, Any]:
-    """Escolhe o melhor limiar de corte (0.30 a 0.70) usando probabilidades out-of-fold do treino.
-
-    DE ONDE VÊM: `pipeline`, `X_train`, `y_train` e `cv` vêm apenas da parte de treino (`src/modeling.py`).
-    PORQUÊ: Nunca toca no conjunto de teste para escolher o 0.30 (zero data leakage) e usa F2
-    porque em servidores perder uma falha real (FN) é mais grave que dar um alerta extra (FP).
-    """
+    """Encontra o limiar de decisão ótimo (0.30 a 0.70) sem tocar nos dados de teste."""
+    # O que faz: Gera probabilidades out-of-fold (`cross_val_predict`) só dentro dos 1200 registos de treino
+    # Porquê: Cada evento é avaliado por árvores que não o viram, permitindo escolher 0.30 sem batota
     oof_probs = cross_val_predict(pipeline, X_train, y_train, cv=cv, method="predict_proba", n_jobs=1)[:, 1]
     limiares = np.round(np.arange(0.30, 0.71, 0.05), 2)
     tabela = []
@@ -132,6 +126,7 @@ def otimizar_limiar_cv(
         rec = float(recall_score(y_train, preds, zero_division=0))
         prec = float(precision_score(y_train, preds, zero_division=0))
         f1 = float(f1_score(y_train, preds, zero_division=0))
+        # Fórmula F2: valoriza 4x mais o Recall porque em servidores perder uma falha é crítico
         f2 = (5 * prec * rec) / (4 * prec + rec) if (4 * prec + rec) > 0 else 0.0
         tabela.append(
             {
@@ -154,7 +149,9 @@ def analisar_erros(
     X_test: pd.DataFrame,
     y_test: pd.Series,
 ) -> dict[str, Any]:
-    """Inspeciona Falsos Negativos (FN) e Falsos Positivos (FP) da Logística e Random Forest."""
+    """Analisa os perfis médios e exemplos concretos onde Logística e Random Forest erram (FN e FP)."""
+    # De onde vêm: `models`, `X_test`, `y_test` vêm de `src/main.py`
+    # Porquê: Ajuda a responder ao professor "porque é que a IA ainda errou aqueles 16 casos?"
     analise: dict[str, Any] = {}
     for nome in ("Regressão Logística", "Random Forest"):
         pipe = models[nome]
@@ -163,6 +160,7 @@ def analisar_erros(
         df_eval["previsto"] = pipe.predict(X_test)
         df_eval["prob_falha"] = np.round(pipe.predict_proba(X_test)[:, 1], 4)
 
+        # Isola Falsos Negativos (falhou e disse normal) e Falsos Positivos (normal e deu alarme)
         fns = df_eval[(df_eval["real"] == 1) & (df_eval["previsto"] == 0)]
         fps = df_eval[(df_eval["real"] == 0) & (df_eval["previsto"] == 1)]
         analise[nome] = {
@@ -189,14 +187,12 @@ def calcular_xai(
     y_test: pd.Series,
     seed: int = RANDOM_SEED,
 ) -> dict[str, Any]:
-    """Calcula Explicabilidade Global (XAI): Permutation Importance, Gini e Odds Ratios.
-
-    PORQUÊ: Combina 3 visões independentes para confirmar quais métricas pesam mais (RAM > Código > Warnings).
-    """
+    """Calcula Explicabilidade Global (XAI): Permutation Importance, Gini e Odds Ratios."""
     rf_pipe = models["Random Forest"]
     lr_pipe = models["Regressão Logística"]
 
-    # 1. Permutation Importance: baralha cada coluna no teste e mede quanto o F1 cai
+    # 1. Permutation Importance: baralha cada coluna no teste (20 repetições) e mede quanto o F1 cai
+    # Porquê: É agnóstico do modelo e mede diretamente o impacto real na generalização
     perm_rf = permutation_importance(
         rf_pipe, X_test, y_test, scoring="f1", n_repeats=20, random_state=seed, n_jobs=1
     )
@@ -204,7 +200,8 @@ def calcular_xai(
         {"atributo": FEATURE_COLUMNS, "perm_mean": perm_rf.importances_mean, "perm_std": perm_rf.importances_std}
     ).sort_values("perm_mean", ascending=False)
 
-    # 2. Impureza de Gini agregada (soma as colunas OneHot de `codigo_log` numa só variável lógica)
+    # 2. Impureza de Gini interna da Random Forest
+    # O QUE FAZ: Soma as várias colunas One-Hot (`codigo_log_100`, `_204`, ...) numa única importância lógica
     gini_agregado: dict[str, float] = {col: 0.0 for col in FEATURE_COLUMNS}
     for fname, imp in zip(rf_pipe.named_steps["prep"].get_feature_names_out(), rf_pipe.named_steps["clf"].feature_importances_):
         clean_name = fname.split("__", 1)[-1]
@@ -215,7 +212,7 @@ def calcular_xai(
         "gini_importance", ascending=False
     )
 
-    # 3. Coeficientes e Odds Ratios (`e^w`) da Regressão Logística
+    # 3. Coeficientes e Odds Ratios (`e^coef`) da Regressão Logística (ex.: RAM +1 DP multiplica odds por 6.69x)
     lr_names = [n.split("__", 1)[-1] for n in lr_pipe.named_steps["prep"].get_feature_names_out()]
     lr_coefs = [
         {"feature": name, "coeficiente": round(float(coef), 4), "odds_ratio": round(float(np.exp(coef)), 4)}
@@ -229,15 +226,14 @@ def calcular_xai(
 
 
 def calcular_contribuicoes_locais_modelo(model: Pipeline, evento: dict[str, Any]) -> list[dict[str, Any]]:
-    """Mede o impacto (+pp no risco) de cada atributo substituindo-o um a um pelo valor normal.
-
-    DE ONDE VÊM: `model` é o pipeline ativo em `LogMonitorAI`; `evento` é o log a analisar.
-    PORQUÊ: Traduz a decisão da Random Forest em razões concretas por evento para o utilizador final.
-    """
+    """Mede quanto cada métrica aumentou/diminuiu a probabilidade de falha deste evento específico."""
+    # De onde vêm: `model` vem do `LogMonitorAI`; `evento` é o log atual recebido
     linha = {col: evento[col] for col in FEATURE_COLUMNS}
     linha["codigo_log"] = str(linha["codigo_log"])
     prob_orig = float(model.predict_proba(pd.DataFrame([linha]))[0, 1])
 
+    # O QUE FAZ: Troca uma coluna de cada vez pelo seu valor normal (`_BASELINE_OCLUSAO_ROTINA`) e vê a diferença
+    # Porquê: Se tirar a RAM alta faz o risco cair 67%, sabemos que a RAM contribuiu com +67 pp no risco
     contribuicoes: list[dict[str, Any]] = []
     for col in FEATURE_COLUMNS:
         linha_cf = {**linha, col: _BASELINE_OCLUSAO_ROTINA[col]}
@@ -252,13 +248,15 @@ def explicar_evento_local(
     xai_info: dict[str, Any],
     model: Pipeline | None = None,
 ) -> list[str]:
-    """Constrói lista de razões legíveis por humanos (XAI local) anexada aos alertas e respostas."""
+    """Gera frases explicativas legíveis (XAI local) para incluir na mensagem ao utilizador/equipa."""
+    # Extrai os valores do evento atual para formatar os textos em português claro
     ram = float(evento["utilizacao_ram"])
     cpu = float(evento["carga_cpu"])
     warn = int(evento["freq_warnings_logs"])
     hora = int(evento["hora_atualizacao"])
     cod = str(evento["codigo_log"])
 
+    # Calcula impactos marginais (+pp) se o pipeline do modelo tiver sido passado
     deltas = (
         {c["atributo"]: c["delta_prob"] for c in calcular_contribuicoes_locais_modelo(model, evento)}
         if model is not None
@@ -266,11 +264,13 @@ def explicar_evento_local(
     )
 
     def _tag(attr: str) -> str:
+        """Anexa etiqueta `[+XX.X pp no risco]` se a variável mexer pelo menos 1 ponto percentual."""
         delta = deltas.get(attr)
         if delta is not None and abs(delta) >= 0.01:
             return f" [{'+' if delta >= 0 else ''}{delta * 100:.1f} pp no risco]"
         return ""
 
+    # Constrói explicações para os fatores anómalos detetados neste evento
     razoes: list[str] = []
     if ram >= 80.0:
         razoes.append(f"Utilização de RAM crítica ({ram:.1f}%){_tag('utilizacao_ram')}")
@@ -285,12 +285,14 @@ def explicar_evento_local(
     if cod != "100":
         razoes.append(f"Código de evento de falha/anomalia ({cod}){_tag('codigo_log')}")
 
+    # Se nenhuma regra direta disparou mas o modelo vê risco num fator, reporta os top 2 contribuidores
     if model is not None and not razoes:
         for c in calcular_contribuicoes_locais_modelo(model, evento):
             if c["delta_prob"] >= 0.02 and len(razoes) < 2:
                 nome_leg = _NOMES_LEGIVEIS_XAI.get(c["atributo"], c["atributo"])
                 razoes.append(f"{nome_leg} ({c['valor']}) [+{(c['delta_prob'] * 100):.1f} pp no risco]")
 
+    # Caso o evento seja totalmente normal, indica o perfil global dominante do modelo
     if not razoes:
         top_feat = xai_info["permutation_importance"][0]["atributo"]
         razoes.append(f"Perfil combinado de telemetria dentro dos limites (principal peso global: {top_feat})")

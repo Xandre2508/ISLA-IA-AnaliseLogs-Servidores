@@ -7,7 +7,7 @@ from typing import Any
 
 import joblib
 
-# DE ONDE VÊM: `config/settings.py` centraliza caminhos de ficheiros e a seed=42
+# De onde vêm: `config/settings.py` centraliza todos os caminhos de ficheiros e `RANDOM_SEED = 42`
 from config.settings import (
     AUDIT_LOG_PATH,
     BEST_MODEL_PATH,
@@ -18,7 +18,7 @@ from config.settings import (
     RANDOM_SEED,
 )
 
-# DE ONDE VEM cada componente: cada etapa do pipeline vive num módulo especializado em `src/`
+# De onde vêm as peças: cada etapa do pipeline vive no seu próprio ficheiro em `src/`
 from src.dataset_generator import gerar_dataset_historico, gerar_stream_producao
 from src.evaluation import (
     analisar_erros,
@@ -33,8 +33,8 @@ from src.modeling import treinar_e_afinar_modelos
 from src.monitor_engine import LogMonitorAI
 from src.preprocessing import auditar_dataset, carregar_e_dividir_dados
 
-# O QUE FAZ: Simula respostas reais da equipa técnica aos erros inéditos 512, 618 e 999
-# PORQUÊ: Permite reproduzir de forma determinística todo o ciclo Human-in-the-Loop (HITL)
+# O que faz: Simula respostas reais da equipa de engenharia para os 3 códigos desconhecidos do stream
+# Porquê: Permite executar automaticamente todo o ciclo HITL e reproduzir exatamente os números do relatório
 RESOLUCOES_HUMANAS_EXEMPLO: dict[str, dict[str, Any]] = {
     "512": {
         "estado_confirmado": 1,
@@ -67,7 +67,7 @@ RESOLUCOES_HUMANAS_EXEMPLO: dict[str, dict[str, Any]] = {
         ],
     },
     "999": {
-        "estado_confirmado": 0,
+        "estado_confirmado": 0,  # Engenheiro confirmou que era apenas falso alarme (estado 0 = Normal)
         "titulo": "Flutuação Transitória de Telemetria (Falso Alarme Catalogado)",
         "severidade": "BAIXA",
         "causa_raiz": "Pico momentâneo de telemetria sem impacto funcional nos serviços de produção.",
@@ -80,48 +80,51 @@ RESOLUCOES_HUMANAS_EXEMPLO: dict[str, dict[str, Any]] = {
 
 
 def executar_pipeline_completo() -> dict[str, Any]:
-    """Orquestra ponta-a-ponta dados, treino CV, teste isolado, XAI, motor e HITL."""
+    """Orquestra ponta-a-ponta dados, treino CV, teste isolado, XAI, motor contínuo e HITL."""
+    # Prepara pastas de métricas/modelos e limpa auditoria antiga para começar limpo
     METRICS_DIR.mkdir(parents=True, exist_ok=True)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     if AUDIT_LOG_PATH.exists():
         AUDIT_LOG_PATH.unlink()
 
-    # PASSO 1: Gera dataset histórico (`df`, N=1500) e calcula integridade/hash SHA-256 (`auditoria`)
-    # DE ONDE VÊM: `src/dataset_generator.py` e `src/preprocessing.py`
+    # PASSO 1: Gera `logs_servidor.csv` (`df`, N=1500) e calcula integridade/SHA-256 (`auditoria`)
+    # De onde vêm: `gerar_dataset_historico` (`src/dataset_generator.py`) e `auditar_dataset` (`src/preprocessing.py`)
     df = gerar_dataset_historico(n_amostras=1500, seed=RANDOM_SEED, output_path=DATASET_PATH)
     auditoria = auditar_dataset(df, source_path=DATASET_PATH)
 
-    # PASSO 2: Separa 80% Treino (`X_train`, `y_train`) e 20% Teste selado (`X_test`, `y_test`)
-    # PORQUÊ: O teste isolado (300 registos) nunca entra na afinação para evitar data leakage
+    # PASSO 2: Divide `logs_servidor.csv` em 80% Treino (`X_train`, `y_train`) e 20% Teste selado (`X_test`, `y_test`)
+    # Porquê: Os 300 registos de teste ficam fechados até ao Passo 4 para garantir zero data leakage
     X_train, X_test, y_train, y_test, _ = carregar_e_dividir_dados(DATASET_PATH)
 
-    # PASSO 3: Treina e afina Dummy, Regressão Logística e Random Forest em 5-Fold CV (`treino_info`)
-    # DE ONDE VEM: `src/modeling.py` -> devolve melhores pipelines (`models`) e métricas CV (`cv_results`)
+    # PASSO 3: Treina Baseline e afina Regressão Logística + Random Forest em 5-Fold CV (`treino_info`)
+    # De onde vem: `src/modeling.py` devolve melhores pipelines (`models`) e métricas CV (`cv_results`)
     treino_info = treinar_e_afinar_modelos(X_train, y_train, seed=RANDOM_SEED)
     models = treino_info["models"]
     cv_results = treino_info["cv_results"]
 
-    # PASSO 4: Avalia uma única vez no teste isolado (`test_results_raw`) com corte padrão 0.50
-    # DE ONDE VEM: `src/evaluation.py` -> `avaliar_em_teste()`
+    # PASSO 4: Avalia uma única vez os 3 modelos nos 300 registos de teste (corte padrão 0.50)
+    # De onde vem: `avaliar_em_teste` (`src/evaluation.py`)
     test_results_raw = avaliar_em_teste(models, X_test, y_test)
+    # Remove arrays NumPy (`y_pred`, `y_prob`) para conseguir gravar o resumo em ficheiro JSON
     test_results_json = {
         k: {m: v for m, v in vals.items() if m not in ("y_pred", "y_prob")}
         for k, vals in test_results_raw.items()
     }
 
-    # PASSO 5: Encontra o limiar ótimo (`limiar_info`, 0.30) apenas em CV via F2 e valida no teste
-    # PORQUÊ: Baixar o corte de 0.50 para 0.30 reduz falhas omitidas (FN: 16 -> 13) sem espreitar o teste
+    # PASSO 5: Encontra o limiar ótimo (`limiar_info` = 0.30) apenas em CV via F2 e aplica ao teste
+    # Porquê: Baixar o corte de 0.50 para 0.30 apanha mais falhas críticas (Recall sobe para 80%, FN baixa para 13)
     limiar_info = otimizar_limiar_cv(models["Random Forest"], X_train, y_train, treino_info["cv"])
     rf_limiar_test_raw = avaliar_com_limiar_cv(
         models["Random Forest"], X_test, y_test, limiar_info["melhor_limiar_f2"]
     )
     rf_limiar_test_json = {k: v for k, v in rf_limiar_test_raw.items() if k not in ("y_pred", "y_prob")}
 
-    # PASSO 6: Analisa erros residuais (`error_analysis`) e gera pesos XAI globais (`xai_info`)
+    # PASSO 6: Analisa erros residuais FN/FP (`error_analysis`) e calcula pesos XAI (`xai_info`)
     error_analysis = analisar_erros(models, X_test, y_test)
     xai_info = calcular_xai(models, X_test, y_test, seed=RANDOM_SEED)
 
-    # PASSO 7: Inicia a Base de Conhecimento (`kb`) + Motor Contínuo (`monitor`) e lê 6 logs simulados
+    # PASSO 7: Inicia a KB nos 3 códigos base (`kb`), cria o monitor (`LogMonitorAI`) e processa 6 eventos ao vivo
+    # De onde vem `stream_producao`: `gerar_stream_producao()` em `src/dataset_generator.py`
     kb = KnowledgeBase(KNOWLEDGE_BASE_PATH)
     kb.reset_inicial()
     monitor = LogMonitorAI(
@@ -134,8 +137,8 @@ def executar_pipeline_completo() -> dict[str, Any]:
     stream_producao = gerar_stream_producao()
     decisoes_fase1 = monitor.executar_monitorizacao_continua(stream_producao)
 
-    # PASSO 8: Executa análise humana HITL sobre os desconhecidos (512, 618, 999) + Quality Gate
-    # DE ONDE VEM: `src/human_retraining.py` -> junta `df` + novos exemplos validados
+    # PASSO 8: Executa análise humana HITL sobre os desconhecidos guardados (512, 618, 999)
+    # De onde vem: `CicloRetreinoHumano` (`src/human_retraining.py`) junta `df` + novos exemplos validados
     ciclo_hitl = CicloRetreinoHumano(knowledge_base=kb)
     retreino_res = ciclo_hitl.executar_ciclo_retreino(
         df_historico=df,
@@ -143,15 +146,16 @@ def executar_pipeline_completo() -> dict[str, Any]:
         best_rf_params=treino_info["best_params"]["Random Forest"],
         seed=RANDOM_SEED,
     )
+    # Só promove o novo modelo em memória e grava em disco se passar no Quality Gate
     if retreino_res["aprovado_quality_gate"]:
         monitor.atualizar_modelo(retreino_res["modelo_retreinado"])
     joblib.dump(monitor.model, BEST_MODEL_PATH)
 
-    # Testa reincidência do código 512 agora que foi aprendido pela engenharia
+    # Prova ao vivo: re-submete o código 512 (agora aprendido na KB e no modelo!)
     evento_512_repetido = {**stream_producao[3], "evento_id": "LIVE-2026-204-RECORRENTE"}
     decisao_pos_retreino = monitor.processar_evento(evento_512_repetido)
 
-    # PASSO 9: Grava o sumário completo em JSON (`outputs/metrics/experiment_summary.json`)
+    # PASSO 9: Grava todas as métricas e auditorias em `outputs/metrics/experiment_summary.json`
     retreino_metrics = {k: v for k, v in retreino_res.items() if k != "modelo_retreinado"}
     relatorio_metricas = {
         "auditoria_dataset": auditoria,
@@ -186,7 +190,7 @@ def executar_pipeline_completo() -> dict[str, Any]:
 
 
 def main() -> None:
-    """Executa o pipeline completo e imprime o resumo das métricas e decisões no terminal."""
+    """Executa todo o pipeline e imprime o resumo final no terminal."""
     res = executar_pipeline_completo()
     aud = res["auditoria_dataset"]
     print("=" * 72)

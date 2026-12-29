@@ -1,74 +1,103 @@
-"""Demonstração em fluxo contínuo (leitura sequencial de logs do 0) do LogSentinel IA.
+"""Demonstração em fluxo contínuo baseada nos logs reais de `data/logs_servidor.csv`.
 
-Simula o servidor a receber logs em tempo real, linha a linha:
-- Logs normais (código 100): passam discretamente para auditoria.
-- Erros conhecidos (ex.: 204, 307): destaca o diagnóstico XAI e envia a solução ao utilizador.
-- Erro inédito (ex.: 707 ou outro definido ao vivo): suspende a automação, alerta a
-  engenharia, permite escrever a causa raiz e os passos (HITL), executa o retreino
-  com Quality Gate e retoma a leitura — resolvendo a reincidência logo a seguir.
+Lê o ficheiro `logs_servidor.csv` linha a linha (sem dados hardcoded) e envia cada
+registo para o agente `LogMonitorAI`:
+- Logs normais / baixo risco: passam discretamente para auditoria SHA-256.
+- Erros conhecidos (ex.: 204, 307, 409 com risco >= limiar CV): mostra o diagnóstico
+  XAI local e a solução enviada ao utilizador final, pausando para explicação.
+- Erro ou anomalia desconhecida (ex.: código 999 ou pico de RAM sem código): suspende
+  a automação, alerta a engenharia com razões XAI, guarda em `unknown_logs_queue.jsonl`
+  e permite executar o ciclo Human-in-the-Loop (HITL) ao vivo para ensinar o modelo.
+- Caso o intervalo lido não contenha erros nem anomalias, conclui a leitura e reporta
+  que toda a janela analisada operou normalmente.
 
 Modos de utilização:
-    python demo.py              # Demo interativa em stream (para apresentar ao vivo)
-    python demo.py --auto       # Corre todo o stream + HITL sem pausas interativas
-    python demo.py --do-zero    # Re-treina todo o modelo (src.main) antes de iniciar o stream
-    python demo.py --csv 15     # Lê os primeiros N logs reais de data/logs_servidor.csv
-    python demo.py --reset      # Repõe a Base de Conhecimento e filas ao Estado 0
+    python demo.py                      # Lê `logs_servidor.csv` do início (modo interativo)
+    python demo.py --auto               # Corre sem pausas sobre os primeiros 50 logs do CSV
+    python demo.py --limite 4           # Lê só 4 logs (útil para demonstrar janela sem erros)
+    python demo.py --inicio 6 --limite 10  # Lê a partir da linha 6 do CSV
+    python demo.py --parar-no-primeiro  # Para assim que encontrar o 1.º erro/desconhecido
+    python demo.py --do-zero            # Re-treina todo o pipeline (`src.main`) antes da demo
+    python demo.py --reset              # Repõe a Base de Conhecimento e filas ao Estado 0
 """
 
 from __future__ import annotations
 
-import argparse
-import json
-import time
-from pathlib import Path
-from typing import Any
+# ==============================================================================
+# IMPORTAÇÕES E DEPENDÊNCIAS
+# ==============================================================================
+import argparse  # O que faz: lê as flags da linha de comandos (--auto, --limite, --reset, etc.)
+import json      # O que faz: lê o ficheiro JSON com métricas, limiar CV e metadados XAI
+import time      # O que faz: cria pequenas pausas entre linhas para visualizar o stream ao vivo
+from pathlib import Path  # De onde vem: biblioteca padrão | O que faz: manipula caminhos no disco
+from typing import Any    # O que faz: anotações de tipos genéricos
 
-import joblib
-import pandas as pd
+import joblib        # O que faz: carrega o modelo Random Forest (.joblib) treinado por src/main.py
+import pandas as pd  # O que faz: lê os registos reais do ficheiro data/logs_servidor.csv
 
+# De onde vem: config/settings.py — caminhos oficiais, semente fixa e limites da zona cinzenta
 from config.settings import (
-    AUDIT_LOG_PATH,
-    BEST_MODEL_PATH,
-    DATASET_PATH,
-    HUMAN_RESOLVED_PATH,
-    KNOWLEDGE_BASE_PATH,
-    METRICS_DIR,
-    RANDOM_SEED,
-    UNKNOWN_LOGS_PATH,
-    ZONA_INCERTEZA_MAX,
-    ZONA_INCERTEZA_MIN,
+    AUDIT_LOG_PATH,       # Caminho do registo de auditoria SHA-256 (outputs/metrics/monitor_audit.jsonl)
+    BEST_MODEL_PATH,      # Caminho do modelo Random Forest guardado (outputs/models/best_model.joblib)
+    DATASET_PATH,         # Caminho do dataset real usado na demo (data/logs_servidor.csv)
+    HUMAN_RESOLVED_PATH,  # Caminho do histórico validado de resoluções humanas (HITL)
+    KNOWLEDGE_BASE_PATH,  # Caminho da Base de Conhecimento JSON com soluções conhecidas
+    METRICS_DIR,          # Pasta onde está guardado o experiment_summary.json
+    RANDOM_SEED,          # Semente fixa (42) para que o retreino seja sempre reproduzível
+    UNKNOWN_LOGS_PATH,    # Fila JSONL onde ficam guardados os logs desconhecidos para análise humana
+    ZONA_INCERTEZA_MAX,   # Limite superior da zona cinzenta (0.65)
+    ZONA_INCERTEZA_MIN,   # Limite inferior da zona cinzenta (0.35)
 )
-from src.human_retraining import CicloRetreinoHumano
-from src.knowledge_base import KnowledgeBase
-from src.main import executar_pipeline_completo
-from src.monitor_engine import LogMonitorAI
 
+# De onde vem: módulos da pasta src/ — componentes principais do LogSentinel IA
+from src.human_retraining import CicloRetreinoHumano  # Orquestra validação anti-poisoning + retreino + Quality Gate
+from src.knowledge_base import KnowledgeBase          # Gere o catálogo JSON de códigos e soluções conhecidas
+from src.main import executar_pipeline_completo       # Permite re-treinar tudo de raiz se --do-zero for pedido
+from src.monitor_engine import LogMonitorAI           # Motor que calcula probabilidade de falha, XAI e ação
+
+# O que faz: aponta para o resumo JSON exportado pela pipeline principal
+# De onde vem: METRICS_DIR (config/settings.py)
+# Porquê: guarda o limiar ótimo em CV (0.30), os melhores hiperparâmetros e as referências XAI
 SUMMARY_PATH: Path = METRICS_DIR / "experiment_summary.json"
 
+# Porquê: no modo --auto lemos por omissão 50 linhas reais do CSV (cobre normais, 999 desconhecido,
+# 307/204 conhecidos, pico 100 e reincidência aprendida do 999 na linha 41 sem imprimir 1500 linhas)
+AUTO_DEFAULT_LIMITE: int = 50
 
-def _pausa(auto: bool, mensagem: str = "Prima ENTER para continuar a ler os logs...") -> None:
-    if not auto:
-        input(f"\n[DEMO] {mensagem}")
 
-
+# ==============================================================================
+# FUNÇÕES AUXILIARES DE INTERFACE E PREPARAÇÃO DO AMBIENTE
+# ==============================================================================
 def _imprimir_titulo(titulo: str, subtitulo: str) -> None:
+    # O que faz: imprime uma barra visual de separação para organizar cada fase no terminal
     barra = "=" * 78
     print(f"\n{barra}")
     print(f" {titulo} — {subtitulo}")
     print(barra)
 
 
+def _perguntar_continuar(auto: bool, mensagem: str = "ENTER para continuar a ler | 'q' para terminar") -> bool:
+    # De onde vem: `auto` vem da flag --auto
+    # O que faz: pausa em apresentações ao vivo e devolve False se o utilizador quiser parar ('q')
+    if auto:
+        return True
+    resp = input(f"\n[DEMO] {mensagem}: ").strip().lower()
+    return resp not in ("q", "sair", "quit")
+
+
 def repor_estado_inicial() -> KnowledgeBase:
     """Repõe a Base de Conhecimento e limpa filas temporárias para iniciar a demo do 0."""
-    # O QUE FAZ: Apaga erros aprendidos antes (ex.: 707) deixando apenas os 3 códigos base (204, 307, 409)
-    # PORQUÊ: Garante que a demonstração em aula começa sempre de forma limpa e previsível no Estado 0
+    # O que faz: repõe a KB para apenas os 3 códigos iniciais (204, 307, 409)
+    # Porquê: garante que qualquer código não catalogado no CSV (ex.: 999) começa mesmo desconhecido
     kb = KnowledgeBase(KNOWLEDGE_BASE_PATH)
     kb.reset_inicial()
 
+    # O que faz: limpa a fila de desconhecidos e o histórico de auditoria antes de ler o CSV
     for caminho in (UNKNOWN_LOGS_PATH, AUDIT_LOG_PATH):
         caminho.parent.mkdir(parents=True, exist_ok=True)
         caminho.write_text("", encoding="utf-8")
 
+    # O que faz: apaga o ficheiro de resoluções humanas de sessões anteriores, se existir
     if HUMAN_RESOLVED_PATH.exists():
         HUMAN_RESOLVED_PATH.unlink()
 
@@ -77,119 +106,86 @@ def repor_estado_inicial() -> KnowledgeBase:
 
 def _carregar_ou_treinar_artefactos(do_zero: bool) -> tuple[Any, dict[str, Any]]:
     """Garante modelo base treinado, metadados XAI e limiar ótimo CV disponíveis."""
-    # PORQUÊ: Em demo normal reutilizamos o modelo já validado (instantâneo); com --do-zero re-treinamos tudo de raiz
+    # O que faz: se faltar algum artefacto ou se --do-zero for passado, executa src/main.py primeiro
     if do_zero or not BEST_MODEL_PATH.exists() or not SUMMARY_PATH.exists() or not DATASET_PATH.exists():
         print("\n[FASE 0] A executar pipeline completa de raiz (dados, 5-Fold CV, teste N=300)...")
         executar_pipeline_completo()
 
+    # De onde vem: ficheiros persistidos no disco em outputs/models/ e outputs/metrics/
     modelo = joblib.load(BEST_MODEL_PATH)
     summary = json.loads(SUMMARY_PATH.read_text(encoding="utf-8"))
     return modelo, summary
 
 
-def _obter_codigo_demo(auto: bool, codigo_cli: str, kb: KnowledgeBase) -> str:
-    """Seleciona um código inédito válido para simular no fluxo de logs."""
-    codigo_sugerido = codigo_cli.strip() or "707"
-    codigos_existentes = {"100", "999"} | set(kb.listar_codigos())
+def _carregar_logs_csv(caminho_csv: Path, inicio: int, limite: int | None) -> tuple[pd.DataFrame, int]:
+    """Carrega os registos reais do ficheiro CSV a partir da linha indicada (`inicio`)."""
+    # Porquê: valida existência do ficheiro antes de tentar ler
+    if not caminho_csv.exists():
+        raise FileNotFoundError(f"Ficheiro de logs não encontrado: {caminho_csv}")
 
-    if auto:
-        return "707" if codigo_sugerido in codigos_existentes else codigo_sugerido
+    # De onde vem: `caminho_csv` é por omissão `data/logs_servidor.csv` (1500 registos reais)
+    # Porquê `dtype={"codigo_log": str}`: mantém códigos como texto ("204", "999") sem converter a int
+    df_total = pd.read_csv(caminho_csv, dtype={"codigo_log": str})
+    total_csv = len(df_total)
 
-    while True:
-        entrada = input(
-            f"\n[CONFIG] Código de erro inédito a injetar no stream (ex.: 707, 808) "
-            f"[ENTER = {codigo_sugerido}]: "
-        ).strip()
-        escolhido = entrada or codigo_sugerido
-        if not escolhido.isalnum():
-            print("  ! Use apenas dígitos ou letras simples (ex.: 707).")
-            continue
-        if escolhido in codigos_existentes:
-            print(f"  ! O código '{escolhido}' já é conhecido {sorted(codigos_existentes)}. Escolha um código inédito.")
-            continue
-        return escolhido
+    # Converte `inicio` (1-indexado para o utilizador) para índice Python (0-indexado)
+    idx_inicio = max(0, inicio - 1)
+    if idx_inicio >= total_csv:
+        raise ValueError(f"A linha inicial ({inicio}) ultrapassa o total de {total_csv} registos do CSV.")
 
+    # O que faz: recorta apenas a janela pedida (ou tudo até ao fim se limite for None ou 0)
+    df_janela = df_total.iloc[idx_inicio:]
+    if limite is not None and limite > 0:
+        df_janela = df_janela.head(limite)
 
-def _obter_metricas_demo(auto: bool) -> dict[str, Any]:
-    """Permite usar métricas padrão para o erro inédito ou escrever telemetria nova ao vivo."""
-    padrao = {
-        "servidor_id": "srv-files-03",
-        "utilizador_final": "joao.silva@empresa.pt",
-        "hora_atualizacao": 2,
-        "dia_semana": 4,
-        "utilizacao_ram": 89.5,
-        "carga_cpu": 82.0,
-        "freq_warnings_logs": 15,
-    }
-    if auto:
-        return padrao
-
-    resp = input(
-        "[CONFIG] Usar telemetria padrão no erro inédito (RAM 89.5%, CPU 82%, 15 warnings, 02h)? "
-        "[ENTER = sim / 'n' = personalizar]: "
-    ).strip().lower()
-    if resp not in ("n", "nao", "não"):
-        return padrao
-
-    def _ler_num(label: str, default: float, minimo: float, maximo: float, is_int: bool = False) -> float | int:
-        while True:
-            bruto = input(f"  {label} [ENTER = {default}]: ").strip().replace(",", ".")
-            if not bruto:
-                return int(default) if is_int else float(default)
-            try:
-                val = int(bruto) if is_int else float(bruto)
-                if minimo <= val <= maximo:
-                    return val
-                print(f"  ! Valor fora dos limites físicos ({minimo} a {maximo}).")
-            except ValueError:
-                print("  ! Introduza um número válido.")
-
-    servidor = input(f"  ID do servidor [ENTER = {padrao['servidor_id']}]: ").strip() or padrao["servidor_id"]
-    utilizador = input(f"  Email do utilizador [ENTER = {padrao['utilizador_final']}]: ").strip() or padrao["utilizador_final"]
-    return {
-        "servidor_id": servidor,
-        "utilizador_final": utilizador,
-        "utilizacao_ram": _ler_num("Utilização de RAM (%)", padrao["utilizacao_ram"], 0.0, 100.0),
-        "carga_cpu": _ler_num("Carga de CPU (%)", padrao["carga_cpu"], 0.0, 100.0),
-        "freq_warnings_logs": _ler_num("Warnings nos últimos 15 min", padrao["freq_warnings_logs"], 0, 200, is_int=True),
-        "hora_atualizacao": _ler_num("Hora (0-23)", padrao["hora_atualizacao"], 0, 23, is_int=True),
-        "dia_semana": _ler_num("Dia da semana (0=Seg .. 6=Dom)", padrao["dia_semana"], 0, 6, is_int=True),
-    }
+    return df_janela, total_csv
 
 
-def _construir_resolucao_humana(auto: bool, codigo: str) -> dict[str, dict[str, Any]]:
-    """Obtém a análise da equipa humana para o código inédito (default em --auto ou escrita ao vivo)."""
-    titulo_padrao = f"Falha Crítica de Montagem NFS / Partilha Corporativa (Código {codigo})"
-    severidade_padrao = "CRÍTICA"
-    causa_padrao = "Perda temporária de montagem de rede corporativa sob pico de RAM e avisos."
+# ==============================================================================
+# FASE HITL (ANÁLISE HUMANA E RETREINO COM QUALITY GATE)
+# ==============================================================================
+def _construir_resolucao_humana(auto: bool, evento: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Constrói a solução humana para o código real lido do CSV (automática em --auto ou escrita ao vivo)."""
+    # De onde vem: os campos vêm diretamente da linha atual de `logs_servidor.csv` (nada hardcoded)
+    codigo = str(evento["codigo_log"])
+    mensagem_original = str(evento.get("mensagem_log", "Anomalia detetada no servidor."))
+
+    titulo_padrao = f"Anomalia Catalogada pela Engenharia (Código {codigo})"
+    severidade_padrao = "ALTA"
+    causa_padrao = (
+        f"Assinatura detetada no log '{mensagem_original}' sob sobrecarga operacional "
+        f"(RAM {evento['utilizacao_ram']}%, CPU {evento['carga_cpu']}%, {evento['freq_warnings_logs']} warnings)."
+    )
     passos_padrao = [
-        "1. Guardar ficheiros locais pendentes no Ambiente de Trabalho.",
-        "2. Executar 'Reconectar Unidades de Rede' na ferramenta corporativa.",
-        "3. Aguardar 30 segundos e validar o acesso às pastas partilhadas.",
+        "1. Verificar os processos com maior consumo no servidor afetado.",
+        "2. Recolher diagnóstico e reiniciar de forma controlada o serviço associado ao alerta.",
+        "3. Monitorizar durante 2 minutos se a RAM, CPU e taxa de warnings estabilizam.",
     ]
 
     if not auto:
-        print(f"\n[EQUIPA HUMANA] A IA parou por desconhecer o Código {codigo}. Defina a análise técnica:")
+        print(f"\n[EQUIPA HUMANA] Análise do evento real {evento['evento_id']} (Código {codigo}):")
+        print(f"  Mensagem original : {mensagem_original}")
 
         titulo_custom = input(f"  Título do erro [ENTER = {titulo_padrao}]: ").strip()
         if titulo_custom:
             titulo_padrao = titulo_custom
 
+        # Porquê: obriga o apresentador a escrever a causa raiz que identificou ou optar por 'padrao'
         while True:
-            causa_custom = input("  Causa raiz encontrada por si (ou 'padrao' p/ exemplo): ").strip()
+            causa_custom = input("  Causa raiz identificada por si (ou 'padrao' p/ sugestão): ").strip()
             if causa_custom.lower() in ("padrao", "padrão"):
                 break
             if causa_custom:
                 causa_padrao = causa_custom
                 break
-            print("  ! Escreva a causa raiz que identificou (ou escreva 'padrao').")
+            print("  ! Escreva a causa raiz identificada (ou escreva 'padrao').")
 
         sev_custom = input(f"  Severidade (BAIXA / MEDIA / ALTA / CRITICA) [ENTER = {severidade_padrao}]: ").strip().upper()
         if sev_custom:
             severidade_padrao = sev_custom
 
         print("  Passos de solução para enviar ao utilizador final:")
-        passo_1 = input("    Passo 1 [ENTER = usar 3 passos de exemplo]: ").strip()
+        passo_1 = input("    Passo 1 [ENTER = usar 3 passos sugeridos]: ").strip()
         if passo_1:
             passos_custom = [passo_1 if passo_1.startswith("1.") else f"1. {passo_1}"]
             for num in (2, 3):
@@ -199,6 +195,7 @@ def _construir_resolucao_humana(auto: bool, codigo: str) -> dict[str, dict[str, 
                 passos_custom.append(p_extra if p_extra.startswith(f"{num}.") else f"{num}. {p_extra}")
             passos_padrao = passos_custom
 
+    # Devolve no formato exigido por `CicloRetreinoHumano.executar_ciclo_retreino`
     return {
         codigo: {
             "estado_confirmado": 1,
@@ -206,92 +203,24 @@ def _construir_resolucao_humana(auto: bool, codigo: str) -> dict[str, dict[str, 
             "severidade": severidade_padrao,
             "causa_raiz": causa_padrao,
             "mensagem_utilizador_final": (
-                f"Detetámos uma falha conhecida aprendida pela engenharia (Código {codigo}). "
-                "Siga os passos abaixo:"
+                f"Detetámos uma falha conhecida analisada pela nossa equipa técnica (Código {codigo}). "
+                "Siga os passos recomendados abaixo:"
             ),
             "passos_solucao": passos_padrao,
         }
     }
 
 
-def _construir_stream_demo(codigo_novo: str, metricas_novo: dict[str, Any]) -> list[dict[str, Any]]:
-    """Cria uma sequência contínua realista de 10 logs (normais, conhecidos, inédito e reincidência)."""
-    ev_inedito_1 = {
-        "evento_id": "LIVE-006",
-        "timestamp": "09:14:22",
-        **metricas_novo,
-        "codigo_log": codigo_novo,
-        "mensagem_log": f"CRITICAL [srv-mon] Anomalia não catalogada detetada (Código {codigo_novo}).",
-    }
-    ev_inedito_2 = {
-        "evento_id": "LIVE-009",
-        "timestamp": "09:19:45",
-        **metricas_novo,
-        "codigo_log": codigo_novo,
-        "mensagem_log": f"CRITICAL [srv-mon] Novo evento recorrente detetado (Código {codigo_novo}).",
-    }
-    return [
-        {
-            "evento_id": "LIVE-001", "timestamp": "09:01:05", "servidor_id": "srv-app-01",
-            "utilizador_final": "ana.ferreira@empresa.pt", "hora_atualizacao": 9, "dia_semana": 2,
-            "utilizacao_ram": 36.2, "carga_cpu": 28.4, "freq_warnings_logs": 1, "codigo_log": "100",
-            "mensagem_log": "INFO Verificação periódica concluída.",
-        },
-        {
-            "evento_id": "LIVE-002", "timestamp": "09:03:40", "servidor_id": "srv-auth-02",
-            "utilizador_final": "tiago.silva@empresa.pt", "hora_atualizacao": 9, "dia_semana": 2,
-            "utilizacao_ram": 44.8, "carga_cpu": 39.1, "freq_warnings_logs": 2, "codigo_log": "100",
-            "mensagem_log": "INFO Autenticação LDAP operacional.",
-        },
-        {
-            "evento_id": "LIVE-003", "timestamp": "09:06:12", "servidor_id": "srv-db-02",
-            "utilizador_final": "bruno.costa@empresa.pt", "hora_atualizacao": 2, "dia_semana": 4,
-            "utilizacao_ram": 92.0, "carga_cpu": 81.0, "freq_warnings_logs": 14, "codigo_log": "204",
-            "mensagem_log": "ERROR [patch-agent] Memory Leak crítico acima de 90%.",
-        },
-        {
-            "evento_id": "LIVE-004", "timestamp": "09:08:50", "servidor_id": "srv-api-01",
-            "utilizador_final": "ines.martins@empresa.pt", "hora_atualizacao": 10, "dia_semana": 2,
-            "utilizacao_ram": 41.5, "carga_cpu": 33.0, "freq_warnings_logs": 1, "codigo_log": "100",
-            "mensagem_log": "INFO Healthcheck API 200 OK.",
-        },
-        {
-            "evento_id": "LIVE-005", "timestamp": "09:11:18", "servidor_id": "srv-web-01",
-            "utilizador_final": "ana.ferreira@empresa.pt", "hora_atualizacao": 10, "dia_semana": 2,
-            "utilizacao_ram": 49.0, "carga_cpu": 37.5, "freq_warnings_logs": 2, "codigo_log": "100",
-            "mensagem_log": "INFO Cache de sessão atualizada.",
-        },
-        ev_inedito_1,
-        {
-            "evento_id": "LIVE-007", "timestamp": "09:16:02", "servidor_id": "srv-app-01",
-            "utilizador_final": "diogo.ferreira@empresa.pt", "hora_atualizacao": 11, "dia_semana": 2,
-            "utilizacao_ram": 39.0, "carga_cpu": 30.2, "freq_warnings_logs": 1, "codigo_log": "100",
-            "mensagem_log": "INFO Telemetria normal.",
-        },
-        {
-            "evento_id": "LIVE-008", "timestamp": "09:17:30", "servidor_id": "srv-net-01",
-            "utilizador_final": "carla.mendes@empresa.pt", "hora_atualizacao": 14, "dia_semana": 3,
-            "utilizacao_ram": 76.2, "carga_cpu": 82.0, "freq_warnings_logs": 13, "codigo_log": "307",
-            "mensagem_log": "ERROR [net-gateway] Timeout ao pool SQL (30000ms).",
-        },
-        ev_inedito_2,
-        {
-            "evento_id": "LIVE-010", "timestamp": "09:22:10", "servidor_id": "srv-web-02",
-            "utilizador_final": "tiago.silva@empresa.pt", "hora_atualizacao": 11, "dia_semana": 2,
-            "utilizacao_ram": 35.4, "carga_cpu": 27.1, "freq_warnings_logs": 0, "codigo_log": "100",
-            "mensagem_log": "INFO Verificação concluída sem alertas.",
-        },
-    ]
-
-
 def _executar_retreino_hitl(
     monitor: LogMonitorAI,
     kb: KnowledgeBase,
     best_rf_params: dict[str, Any],
-    codigo_novo: str,
+    evento: dict[str, Any],
     auto: bool,
 ) -> dict[str, Any]:
-    """Lê a fila pendente, recolhe a análise humana e promove modelo se passar no Quality Gate."""
+    """Recolhe a análise humana do log real, retreina a Random Forest e aplica o Quality Gate."""
+    codigo = str(evento["codigo_log"])
+    # O que faz: instancia o gestor HITL ligado à KB ativa e às filas JSONL/CSV
     ciclo = CicloRetreinoHumano(
         knowledge_base=kb,
         unknown_logs_path=UNKNOWN_LOGS_PATH,
@@ -300,19 +229,22 @@ def _executar_retreino_hitl(
     pendentes = ciclo.ler_fila_pendentes()
     print(f"\n  [HITL] Fila pendente ({UNKNOWN_LOGS_PATH.name}): {len(pendentes)} registo(s)")
 
-    resolucoes = _construir_resolucao_humana(auto=auto, codigo=codigo_novo)
-    df_historico = pd.read_csv(DATASET_PATH)
+    # O que faz: lê a solução humana referente ao código real do CSV e carrega o corpus histórico base
+    resolucoes = _construir_resolucao_humana(auto=auto, evento=evento)
+    df_historico = pd.read_csv(DATASET_PATH, dtype={"codigo_log": str})
 
+    # O que faz: valida anti-poisoning, gera 18 variações, retreina a RF e avalia Recall CV + out-of-fold
     rt = ciclo.executar_ciclo_retreino(
         df_historico=df_historico,
         resolucoes_humanas=resolucoes,
         best_rf_params=best_rf_params,
         seed=RANDOM_SEED,
     )
+    # Porquê: hot-swap imediato para que os próximos registos do próprio CSV já beneficiem do novo modelo
     monitor.atualizar_modelo(rt["modelo_retreinado"])
-    sol_gravada = kb.obter_solucao(codigo_novo)
+    sol_gravada = kb.obter_solucao(codigo)
 
-    print(f"\n  [RETREINO HITL CONCLUÍDO]")
+    print("\n  [RETREINO HITL CONCLUÍDO]")
     print(f"  Quality Gate aprovado : {rt['aprovado_quality_gate']}")
     print(f"  Códigos aprendidos    : {rt['codigos_aprendidos']} (+{rt['n_registos_adicionados_treino']} registos)")
     print(f"  Recall 5-Fold CV      : {rt['recall_cv_antes']:.4f} -> {rt['recall_cv_depois']:.4f}")
@@ -323,62 +255,59 @@ def _executar_retreino_hitl(
     return rt
 
 
-def executar_stream_csv(limite: int, do_zero: bool = False) -> None:
-    """Lê os primeiros N registos reais de data/logs_servidor.csv e mostra a decisão de cada um."""
-    _imprimir_titulo("MODO LEITURA CSV", f"Análise sequencial dos primeiros {limite} logs de {DATASET_PATH.name}")
-    modelo, summary = _carregar_ou_treinar_artefactos(do_zero=do_zero)
-    kb = repor_estado_inicial()
-    limiar_cv = float(summary["otimizacao_limiar_cv"]["melhor_limiar_f2"])
+def _escolher_acao_desconhecido(auto: bool, codigo: str) -> str:
+    """Decide o próximo passo quando surge um erro/anomalia fora da Base de Conhecimento."""
+    # Em modo --auto: se for um código de evento específico (ex.: 999) aprende logo via HITL;
+    # se for código '100' (anomalia de telemetria sem código de erro), apenas regista e segue o stream
+    if auto:
+        return "hitl" if codigo != "100" else "continuar"
 
-    monitor = LogMonitorAI(
-        model=modelo,
-        knowledge_base=kb,
-        xai_info=summary["xai"],
-        limiar_decisao=limiar_cv,
-        zona_incerteza=(ZONA_INCERTEZA_MIN, ZONA_INCERTEZA_MAX),
-        unknown_logs_path=UNKNOWN_LOGS_PATH,
-        audit_log_path=AUDIT_LOG_PATH,
-    )
+    if codigo == "100":
+        print("    [NOTA] Código '100' indica anomalia silenciosa de recursos (sem código de erro próprio).")
+        return "continuar" if _perguntar_continuar(False, "ENTER para continuar a ler o CSV | 'q' para terminar") else "sair"
 
-    df = pd.read_csv(DATASET_PATH, dtype={"codigo_log": str}).head(limite)
-    contagem = {"NORMAL": 0, "CONHECIDO": 0, "ESCALADO": 0}
-    for idx, row in df.iterrows():
-        ev = row.to_dict()
-        res = monitor.processar_evento(ev)
-        cab = (
-            f"[{idx + 1:02d}/{len(df):02d}] {ev['evento_id']} | {ev['servidor_id']} | "
-            f"Cod={res['codigo_log']} | RAM={ev['utilizacao_ram']:.1f}% CPU={ev['carga_cpu']:.1f}% "
-            f"Warn={ev['freq_warnings_logs']} | Risco={res['prob_falha']:.1%}"
-        )
-        if res["acao"] == "OPERACAO_NORMAL_MONITORIZADA":
-            contagem["NORMAL"] += 1
-            print(f"{cab} -> [NORMAL]")
-        elif res["acao"] == "SOLUCAO_ENVIADA_UTILIZADOR_FINAL":
-            contagem["CONHECIDO"] += 1
-            print(f"{cab} -> [ERRO CONHECIDO -> SOLUÇÃO ENVIADA]")
-            print(f"    Diagnóstico: {res['titulo_erro']}")
-        else:
-            contagem["ESCALADO"] += 1
-            print(f"{cab} -> [DESCONHECIDO/INCERTO -> ESCALADO À ENGENHARIA]")
-
-    print(
-        f"\n[RESUMO CSV] Lidos={len(df)} | Normais={contagem['NORMAL']} | "
-        f"Conhecidos resolvidos={contagem['CONHECIDO']} | Escalados={contagem['ESCALADO']}"
-    )
+    while True:
+        escolha = input(
+            f"\n[DECISÃO HITL] Código '{codigo}' é desconhecido. "
+            "[ENTER/h = Ensinar à IA agora | c = Só continuar leitura | q = Sair]: "
+        ).strip().lower()
+        if escolha in ("", "h", "hitl"):
+            return "hitl"
+        if escolha in ("c", "continuar"):
+            return "continuar"
+        if escolha in ("q", "sair", "quit"):
+            return "sair"
+        print("  ! Opção inválida. Use ENTER/'h', 'c' ou 'q'.")
 
 
-def executar_demo(auto: bool = False, do_zero: bool = False, codigo_cli: str = "707") -> None:
-    """Executa a demonstração em stream contínuo de logs com paragem automática nos erros."""
-    _imprimir_titulo("ESTADO 0", "Preparação do Monitor Contínuo LogSentinel IA")
+# ==============================================================================
+# MOTOR PRINCIPAL DA DEMONSTRAÇÃO SOBRE `data/logs_servidor.csv`
+# ==============================================================================
+def executar_demo(
+    auto: bool = False,
+    do_zero: bool = False,
+    limite: int | None = None,
+    inicio: int = 1,
+    caminho_csv: Path = DATASET_PATH,
+    parar_no_primeiro: bool = False,
+    velocidade: float | None = None,
+) -> dict[str, Any]:
+    """Lê sequencialmente `logs_servidor.csv` e classifica cada log até encontrar erros ou terminar a janela."""
+    _imprimir_titulo("ESTADO 0", f"Monitor Contínuo LogSentinel IA sobre {caminho_csv.name}")
+    # O que faz: carrega o modelo campeão + estatísticas e repõe a KB para o estado inicial limpo
     modelo, summary = _carregar_ou_treinar_artefactos(do_zero=do_zero)
     kb = repor_estado_inicial()
 
-    limiar_cv = float(summary["otimizacao_limiar_cv"]["melhor_limiar_f2"])
-    xai_info = summary["xai"]
-    best_rf_params = summary["melhores_hiperparametros"]["Random Forest"]
+    # De onde vem: `summary` vem de outputs/metrics/experiment_summary.json
+    limiar_cv = float(summary["otimizacao_limiar_cv"]["melhor_limiar_f2"])  # Limiar ótimo 0.30 (F2-Score)
+    xai_info = summary["xai"]                                                # Medianas e importâncias XAI
+    best_rf_params = summary["melhores_hiperparametros"]["Random Forest"]    # Hiperparâmetros ótimos do GridSearch
 
-    # O QUE FAZ: Instancia o agente com o modelo treinado + Base de Conhecimento + limiar 0.30 (F2)
-    # PORQUÊ: Usar limiar 0.30 (em vez de 0.50) apanha mais falhas críticas (Recall 80% vs 75%)
+    # O que faz: no modo --auto usa janela padrão de 50 linhas se o utilizador não fixar --limite
+    limite_efetivo = limite if limite is not None else (AUTO_DEFAULT_LIMITE if auto else None)
+    df_stream, total_csv = _carregar_logs_csv(caminho_csv=caminho_csv, inicio=inicio, limite=limite_efetivo)
+
+    # O que faz: cria o monitor em tempo real com modelo + KB inicial + limiar CV + zona cinzenta
     monitor = LogMonitorAI(
         model=modelo,
         knowledge_base=kb,
@@ -389,45 +318,53 @@ def executar_demo(auto: bool = False, do_zero: bool = False, codigo_cli: str = "
         audit_log_path=AUDIT_LOG_PATH,
     )
 
+    print(f"Fonte real de logs    : {caminho_csv} ({total_csv} registos no ficheiro)")
+    print(f"Janela a analisar     : a partir da linha {inicio} | limite={len(df_stream)} registo(s)")
     print(f"Modelo ativo          : Random Forest regularizada ({BEST_MODEL_PATH.name})")
     print(f"Limiar operacional CV : {limiar_cv:.2f} (otimizado para Recall/F2 em 5-Fold CV)")
     print(f"Códigos na KB inicial : {kb.listar_codigos()}")
-    print(f"Fila de desconhecidos : {UNKNOWN_LOGS_PATH.name} (vazia)")
 
-    codigo_novo = _obter_codigo_demo(auto=auto, codigo_cli=codigo_cli, kb=kb)
-    metricas_novo = _obter_metricas_demo(auto=auto)
-    stream = _construir_stream_demo(codigo_novo=codigo_novo, metricas_novo=metricas_novo)
+    if not _perguntar_continuar(auto, f"ENTER para começar a ler {caminho_csv.name} | 'q' para cancelar"):
+        return {"lidos": 0, "normais": 0, "conhecidos": 0, "desconhecidos": 0, "aprendidos": 0, "reincidencias": 0}
 
-    _pausa(auto, "Prima ENTER para iniciar a leitura contínua dos logs do servidor...")
-    _imprimir_titulo("MONITORIZAÇÃO EM TEMPO REAL", f"A analisar fluxo contínuo de {len(stream)} logs")
+    _imprimir_titulo("LEITURA EM TEMPO REAL", f"A analisar logs reais de {caminho_csv.name}")
 
-    stats = {"normais": 0, "conhecidos": 0, "aprendidos": 0, "reincidencias": 0}
-    aprendido_nesta_sessao = False
-    atraso_linha = 0.0 if auto else 0.45
+    # O que faz: contadores reais observados durante o percurso sequencial pelo CSV
+    stats = {"lidos": 0, "normais": 0, "conhecidos": 0, "desconhecidos": 0, "aprendidos": 0, "reincidencias": 0}
+    codigos_aprendidos_sessao: set[str] = set()
+    # Porquê: atraso visual ligeiro em modo interativo permite acompanhar o scroll em aula
+    atraso = velocidade if velocidade is not None else (0.0 if auto else 0.15)
 
-    for idx, ev in enumerate(stream, start=1):
-        if atraso_linha > 0:
-            time.sleep(atraso_linha)
+    for pos, (_, row) in enumerate(df_stream.iterrows(), start=1):
+        if atraso > 0:
+            time.sleep(atraso)
 
+        # Converte a linha real do Pandas DataFrame num dicionário de evento
+        ev = row.to_dict()
+        # Importante: nunca passa `estado_servidor` ao modelo (`LogMonitorAI` só lê FEATURE_COLUMNS)
         res = monitor.processar_evento(ev)
+        stats["lidos"] += 1
+
+        linha_csv = int(inicio + pos - 1)
         prefixo = (
-            f"[{idx:02d}/{len(stream):02d}] {ev['timestamp']} | {ev['servidor_id']} | "
+            f"[Linha {linha_csv:04d}/{total_csv:04d}] {ev['evento_id']} | {ev['servidor_id']} | "
             f"Cod={res['codigo_log']} | RAM={ev['utilizacao_ram']:.1f}% CPU={ev['carga_cpu']:.1f}% "
             f"Warn={ev['freq_warnings_logs']} | Risco={res['prob_falha']:.1%}"
         )
 
+        # RAMO 1 — Log normal ou risco abaixo do limiar CV -> regista auditoria sem interromper
         if res["acao"] == "OPERACAO_NORMAL_MONITORIZADA":
             stats["normais"] += 1
             print(f"{prefixo} -> [NORMAL] Auditoria registada")
             continue
 
+        # RAMO 2 — Erro conhecido na Base de Conhecimento com risco >= limiar CV -> auto-resolvido
         if res["acao"] == "SOLUCAO_ENVIADA_UTILIZADOR_FINAL":
-            if aprendido_nesta_sessao and res["codigo_log"] == codigo_novo:
+            stats["conhecidos"] += 1
+            if res["codigo_log"] in codigos_aprendidos_sessao:
                 stats["reincidencias"] += 1
                 etiqueta = "REINCIDÊNCIA APRENDIDA -> AUTO-RESOLVIDO!"
-                stats["conhecidos"] += 1
             else:
-                stats["conhecidos"] += 1
                 etiqueta = "ERRO CONHECIDO -> SOLUÇÃO ENVIADA"
 
             print(f"\n>>> {prefixo} -> [{etiqueta}]")
@@ -438,58 +375,98 @@ def executar_demo(auto: bool = False, do_zero: bool = False, codigo_cli: str = "
             for linha in res["notificacao_utilizador_final"].splitlines():
                 print(f"    {linha}")
             print("-" * 78)
-            # Pausa no primeiro erro conhecido (204) e na reincidência pós-HITL para explicação ao professor
-            if res["codigo_log"] == "204" or (aprendido_nesta_sessao and res["codigo_log"] == codigo_novo):
-                _pausa(auto)
+
+            if parar_no_primeiro:
+                print("[PARAGEM] 1.º erro conhecido encontrado no CSV (--parar-no-primeiro).")
+                break
+            if not _perguntar_continuar(auto):
+                break
             continue
 
-        # Ramo de erro desconhecido / inédito -> PARA o stream, alerta humanos e aprende via HITL!
-        print(f"\n>>> {prefixo} -> [ERRO DESCONHECIDO! AUTOMAÇÃO SUSPENSA]")
+        # RAMO 3 — Erro desconhecido ou anomalia na zona cinzenta -> suspende e alerta engenharia
+        stats["desconhecidos"] += 1
+        print(f"\n>>> {prefixo} -> [ERRO DESCONHECIDO / ANOMALIA! AUTOMAÇÃO SUSPENSA]")
         print(f"    Utilizador final : {res['notificacao_utilizador_final']}")
         print(f"    Alerta engenharia: {res['notificacao_equipa_humana']}")
         print(f"    Guardado em fila : {UNKNOWN_LOGS_PATH}")
 
-        _pausa(auto, f"Prima ENTER para simular a análise humana (HITL) ao Código {codigo_novo}...")
-        _executar_retreino_hitl(
-            monitor=monitor,
-            kb=kb,
-            best_rf_params=best_rf_params,
-            codigo_novo=codigo_novo,
-            auto=auto,
-        )
-        aprendido_nesta_sessao = True
-        stats["aprendidos"] += 1
-        _pausa(auto, "Modelo atualizado! Prima ENTER para retomar a leitura dos próximos logs...")
+        if parar_no_primeiro:
+            print("[PARAGEM] 1.º erro/anomalia desconhecida encontrada no CSV (--parar-no-primeiro).")
+            break
 
-    _imprimir_titulo("RESUMO DO FLUXO CONTÍNUO", "Monitorização concluída com sucesso")
-    print(f"Logs analisados no stream        : {len(stream)}")
+        decisao = _escolher_acao_desconhecido(auto=auto, codigo=res["codigo_log"])
+        if decisao == "sair":
+            break
+        if decisao == "hitl":
+            _executar_retreino_hitl(
+                monitor=monitor,
+                kb=kb,
+                best_rf_params=best_rf_params,
+                evento=ev,
+                auto=auto,
+            )
+            codigos_aprendidos_sessao.add(res["codigo_log"])
+            stats["aprendidos"] += 1
+            if not _perguntar_continuar(auto, "Modelo atualizado! ENTER para continuar a ler o CSV | 'q' para sair"):
+                break
+
+    # Resumo final — esclarece se foram detetados erros ou se nenhum erro surgiu na janela lida
+    _imprimir_titulo("RESUMO DA LEITURA REAL DO CSV", "Análise concluída")
+    print(f"Ficheiro analisado               : {caminho_csv}")
+    print(f"Logs lidos                       : {stats['lidos']}")
     print(f"Operação normal (sem incómodo)   : {stats['normais']}")
-    print(f"Erros resolvidos automaticamente : {stats['conhecidos']} (inclui {stats['reincidencias']} reincidência do cód. {codigo_novo})")
-    print(f"Erros inéditos aprendidos (HITL) : {stats['aprendidos']}")
+    print(f"Erros conhecidos resolvidos      : {stats['conhecidos']} (reincidências aprendidas: {stats['reincidencias']})")
+    print(f"Erros/anomalias desconhecidas    : {stats['desconhecidos']} (aprendidos via HITL: {stats['aprendidos']})")
+    if stats["conhecidos"] == 0 and stats["desconhecidos"] == 0:
+        print("Resultado                        : Nenhum erro conhecido nem desconhecido foi detetado nesta janela.")
     print(f"Códigos na KB final              : {kb.listar_codigos()}")
     print(f"Auditoria SHA-256 gravada em     : {AUDIT_LOG_PATH}")
-    print("\n[FIM DA DEMO] Para repor tudo ao Estado 0 antes da próxima execução: python demo.py --reset\n")
+    print("\n[FIM DA DEMO] Para repor ao Estado 0 antes da próxima execução: python demo.py --reset\n")
+    return stats
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Demonstração em fluxo contínuo de logs do LogSentinel IA.")
-    parser.add_argument("--auto", action="store_true", help="Corre o stream e o HITL automaticamente sem pausas.")
-    parser.add_argument("--do-zero", action="store_true", help="Re-executa o treino completo (src.main) antes do stream.")
+    # O que faz: configura os parâmetros aceites na linha de comandos para testar qualquer cenário do CSV
+    parser = argparse.ArgumentParser(
+        description="Demonstração em fluxo real sobre data/logs_servidor.csv do LogSentinel IA."
+    )
+    parser.add_argument("--auto", action="store_true", help="Executa sem pausas interativas (por omissão lê 50 linhas).")
+    parser.add_argument(
+        "--limite", "--csv", dest="limite", type=int, default=None, metavar="N",
+        help="Número máximo de logs a ler do CSV (0 = ler todo o ficheiro).",
+    )
+    parser.add_argument("--inicio", type=int, default=1, metavar="K", help="Linha inicial do CSV (1-indexada; padrão: 1).")
+    parser.add_argument(
+        "--ficheiro", type=Path, default=DATASET_PATH,
+        help="Caminho alternativo de CSV com a mesma estrutura (padrão: data/logs_servidor.csv).",
+    )
+    parser.add_argument(
+        "--parar-no-primeiro", action="store_true",
+        help="Para imediatamente assim que encontra o 1.º erro conhecido ou desconhecido no CSV.",
+    )
+    parser.add_argument(
+        "--velocidade", type=float, default=None, metavar="SEG",
+        help="Pausa em segundos por linha lida no modo interativo (padrão: 0.15s).",
+    )
+    parser.add_argument("--do-zero", action="store_true", help="Re-executa o treino completo (src.main) antes da leitura.")
     parser.add_argument("--reset", action="store_true", help="Repõe apenas a KB e filas pendentes ao Estado 0 e termina.")
-    parser.add_argument("--codigo", default="707", help="Código de erro inédito a injetar no stream (padrão: 707).")
-    parser.add_argument("--csv", type=int, default=0, metavar="N", help="Lê e classifica os primeiros N logs reais de logs_servidor.csv.")
     args = parser.parse_args()
 
+    # Porquê: encaminha para reposição de estado ou execução real linha a linha sobre o CSV
     if args.reset:
         kb = repor_estado_inicial()
         print(f"[RESET] Estado 0 reposto. Códigos base na KB: {kb.listar_codigos()}")
         return
 
-    if args.csv > 0:
-        executar_stream_csv(limite=args.csv, do_zero=args.do_zero)
-        return
-
-    executar_demo(auto=args.auto, do_zero=args.do_zero, codigo_cli=args.codigo)
+    executar_demo(
+        auto=args.auto,
+        do_zero=args.do_zero,
+        limite=args.limite,
+        inicio=args.inicio,
+        caminho_csv=args.ficheiro,
+        parar_no_primeiro=args.parar_no_primeiro,
+        velocidade=args.velocidade,
+    )
 
 
 if __name__ == "__main__":

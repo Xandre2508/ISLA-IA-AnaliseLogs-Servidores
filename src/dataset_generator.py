@@ -8,11 +8,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-# DE ONDE VEM: config/settings.py define o caminho padrão do CSV e a semente (42)
-# PORQUÊ: Centralizar caminhos e semente garante reprodutibilidade em qualquer PC
+# De onde vêm: `DATASET_PATH` (`data/logs_servidor.csv`), `DATA_DIR` e `RANDOM_SEED` (42) vêm de `config/settings.py`
+# Porquê: Centralizar caminhos e semente garante exatamente os mesmos resultados em qualquer PC
 from config.settings import DATASET_PATH, DATA_DIR, RANDOM_SEED
 
-# O QUE FAZ: Associa cada código de erro a uma mensagem típica de log de servidor
+# O que faz: Mapa que associa cada código inicial à mensagem textual de log correspondente
 LOG_MESSAGES_BY_CODE: dict[str, str] = {
     "100": "INFO [srv-agent] Verificação periódica concluída; serviços operacionais.",
     "204": "ERROR [patch-agent] Crescimento anómalo de heap / Memory Leak detetado.",
@@ -21,15 +21,15 @@ LOG_MESSAGES_BY_CODE: dict[str, str] = {
     "999": "WARN [kernel-mon] Assinatura anómala não catalogada no fluxo de telemetria.",
 }
 
-# Tabela de perfis estatísticos por código: (média_RAM, dp_RAM, média_CPU, dp_CPU, média_warnings)
-# PORQUÊ: Substitui vários if/elif repetidos e mantém exatamente a mesma simulação realista
+# O que faz: Perfis estatísticos por código -> (média_RAM, dp_RAM, média_CPU, dp_CPU, média_warnings)
+# Porquê: Evita repetir vários `if/elif` e simula comportamentos realistas (ex.: erro 204 consome muita RAM)
 _PERFIS_TELEMETRIA: dict[str, tuple[float, float, float, float, float]] = {
-    "100": (56.0, 17.5, 46.0, 18.0, 3.6),   # Rotina normal
-    "204": (78.5, 11.5, 62.0, 15.0, 9.5),   # Memory leak puxa RAM para cima
-    "307": (66.0, 14.0, 70.0, 16.0, 9.8),   # Timeout rede/BD puxa CPU e warnings
-    "409": (72.0, 13.5, 76.0, 14.0, 8.8),   # Deadlock exige CPU elevada
+    "100": (56.0, 17.5, 46.0, 18.0, 3.6),   # Rotina normal -> recursos moderados
+    "204": (78.5, 11.5, 62.0, 15.0, 9.5),   # Memory Leak -> RAM elevada
+    "307": (66.0, 14.0, 70.0, 16.0, 9.8),   # Timeout rede/BD -> CPU + warnings elevados
+    "409": (72.0, 13.5, 76.0, 14.0, 8.8),   # Deadlock -> CPU e RAM elevados
 }
-_PERFIL_RARO_DEFAULT = (74.0, 14.5, 73.0, 15.0, 10.5)  # Perfil para o código 999
+_PERFIL_RARO_DEFAULT = (74.0, 14.5, 73.0, 15.0, 10.5)  # Perfil base para código raro 999
 
 
 def gerar_dataset_historico(
@@ -37,17 +37,12 @@ def gerar_dataset_historico(
     seed: int = RANDOM_SEED,
     output_path: Path = DATASET_PATH,
 ) -> pd.DataFrame:
-    """Gera e guarda em CSV o dataset histórico rotulado (`logs_servidor.csv`).
-
-    DE ONDE VEM:
-    - `n_amostras` (1500) e `output_path` vêm de `src/main.py` (usando `DATASET_PATH` de `config/settings.py`).
-    - `seed` vem de `RANDOM_SEED = 42` em `config/settings.py`.
-    """
-    # O QUE FAZ: Inicializa o gerador pseudoaleatório com semente fixa
-    # PORQUÊ: Assim gera sempre os mesmos 1500 logs e o mesmo SHA-256 em qualquer execução
+    """Gera e grava em CSV o dataset histórico rotulado (`logs_servidor.csv`)."""
+    # `rng`: gerador de números aleatórios com semente fixa (`seed=42` vindo de `config/settings.py`)
+    # Porquê: Com semente fixa, gera sempre exatamente os mesmos 1500 logs e o mesmo SHA-256
     rng = np.random.default_rng(seed)
 
-    # O QUE FAZ: Sortea a hora (0-23h) com maior peso no horário laboral e janela noturna (00-03h)
+    # Sortea horas (0-23h) com maior peso no horário laboral e janela noturna de manutenção
     horas_possiveis = np.arange(24)
     pesos_hora = np.array(
         [
@@ -59,43 +54,40 @@ def gerar_dataset_historico(
     )
     pesos_hora = pesos_hora / pesos_hora.sum()
     hora_atualizacao = rng.choice(horas_possiveis, size=n_amostras, p=pesos_hora)
-    dia_semana = rng.integers(0, 7, size=n_amostras)
+    dia_semana = rng.integers(0, 7, size=n_amostras)  # 0=Seg a 6=Dom
 
-    # O QUE FAZ: Sortea o código do evento (maioria 100 rotina = 62%, restantes erros/anomalias)
-    # PORQUÊ: Simula o desbalanceamento natural dos servidores reais (~21.7% de falhas)
+    # Sortea códigos com predominância de rotina (62% código 100) para imitar servidores reais desbalanceados
     codigos_lista = np.array(["100", "204", "307", "409", "999"])
     pesos_codigos = np.array([0.62, 0.14, 0.11, 0.09, 0.04])
     codigo_log = rng.choice(codigos_lista, size=n_amostras, p=pesos_codigos)
 
-    # Vetores vazios que vão guardar as 3 métricas técnicas geradas linha a linha
+    # Cria vetores vazios e preenche RAM, CPU e Warnings segundo o perfil de cada código
     utilizacao_ram = np.zeros(n_amostras, dtype=float)
     carga_cpu = np.zeros(n_amostras, dtype=float)
     freq_warnings = np.zeros(n_amostras, dtype=int)
-
     for idx, cod in enumerate(codigo_log):
         ram_m, ram_sd, cpu_m, cpu_sd, warn_lam = _PERFIS_TELEMETRIA.get(cod, _PERFIL_RARO_DEFAULT)
         utilizacao_ram[idx] = rng.normal(ram_m, ram_sd)
         carga_cpu[idx] = rng.normal(cpu_m, cpu_sd)
         freq_warnings[idx] = rng.poisson(warn_lam)
 
-    # Limita aos intervalos físicos realistas (RAM 20-99.5%, CPU 10-99.5%, warnings 0-28)
+    # Garante limites físicos plausíveis (`np.clip` impede valores negativos ou >100%)
     utilizacao_ram = np.clip(np.round(utilizacao_ram, 1), 20.0, 99.5)
     carga_cpu = np.clip(np.round(carga_cpu, 1), 10.0, 99.5)
     freq_warnings = np.clip(freq_warnings, 0, 28)
 
-    # O QUE FAZ: Calcula fatores binários de risco combinado (efeitos não-lineares reais)
-    # PORQUÊ: Obriga a IA a aprender interações (ex.: RAM alta + muitos warnings) em vez de regras simples lineares
+    # Termos não-lineares (interações combinadas de risco)
+    # Porquê: Na realidade, RAM >75% + CPU >68% juntos disparam o risco muito mais que cada um isolado (justifica Random Forest!)
     fora_horas = ((hora_atualizacao <= 5) | (hora_atualizacao >= 22)).astype(float)
     fim_semana = (dia_semana >= 5).astype(float)
     sobrecarga_conjunta = ((utilizacao_ram > 75.0) & (carga_cpu > 68.0)).astype(float)
     cascata_warnings = ((utilizacao_ram > 70.0) & (freq_warnings >= 8)).astype(float)
     saturacao_noturna = ((fora_horas > 0) & (utilizacao_ram > 72.0) & (freq_warnings >= 5)).astype(float)
     saturacao_extrema = ((utilizacao_ram > 88.0) & (freq_warnings >= 6)).astype(float)
-
     efeito_codigo = np.where(codigo_log == "100", -0.55, np.where(codigo_log == "999", 1.10, 0.95))
 
-    # O QUE FAZ: Soma efeitos lineares + não-lineares + ruído aleatório para calcular probabilidade logística
-    # PORQUÊ: Ruído garante que o dataset não é 100% separável artificialmente (evita métricas irreais de 100%)
+    # Combina efeitos lineares + não-lineares + ruído estocástico N(0, 0.22) num logit logístico
+    # Porquê ruído: Impede separação artificial a 100%, aproximando de dados reais onde existe incerteza
     logit = (
         -3.55
         + 0.015 * (utilizacao_ram - 65.0)
@@ -110,11 +102,10 @@ def gerar_dataset_historico(
         + efeito_codigo
         + rng.normal(0.0, 0.22, size=n_amostras)
     )
-    prob_falha = 1.0 / (1.0 + np.exp(-logit))
-    # Variável alvo final (0 = Normal, 1 = Falha) decidida por probabilidade
-    estado_servidor = (rng.random(n_amostras) < prob_falha).astype(int)
+    prob_falha = 1.0 / (1.0 + np.exp(-logit))  # Converte logit numa probabilidade entre 0 e 1
+    estado_servidor = (rng.random(n_amostras) < prob_falha).astype(int)  # Rótulo final: 0=Normal, 1=Falha
 
-    # Metadados operacionais (não entram no treino do modelo para cumprir RGPD)
+    # Metadados operacionais sintéticos (servidores e emails fictícios — excluídos do treino por RGPD)
     servidores = [f"srv-gaia-{i:02d}" for i in range(1, 9)]
     utilizadores = [
         "ana.silva@empresa.pt",
@@ -125,6 +116,7 @@ def gerar_dataset_historico(
     ]
     timestamps = pd.date_range("2026-09-01 00:00:00", periods=n_amostras, freq="47min")
 
+    # Constrói tabela final e grava o CSV em disco (`output_path`)
     df = pd.DataFrame(
         {
             "evento_id": [f"EVT-2026-{i + 1:04d}" for i in range(n_amostras)],
@@ -149,11 +141,9 @@ def gerar_dataset_historico(
 
 
 def gerar_stream_producao() -> list[dict[str, Any]]:
-    """Devolve 6 eventos simulados de produção para testar o motor contínuo (LogMonitorAI).
-
-    DE ONDE VEM: Usado por `src/main.py` e `tests/test_pipeline.py`.
-    PORQUÊ: Testa os 3 fluxos reais: rotina (100), conhecidos (204, 307) e inéditos (512, 618, 999).
-    """
+    """Devolve 6 eventos simulados para testar os 3 fluxos do motor contínuo (`LogMonitorAI`)."""
+    # De onde vem uso: Chamado por `src/main.py` (Passo 7) e pelos testes em `tests/test_pipeline.py`
+    # O que inclui: Normal (100), Conhecidos (204, 307) e Desconhecidos/Inéditos (512, 618, 999)
     return [
         {
             "evento_id": "LIVE-2026-101",
