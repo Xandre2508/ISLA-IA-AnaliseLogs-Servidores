@@ -17,7 +17,7 @@ ISLA-IA-AnaliseLogs-Servidores/
 │   ├── dataset_generator.py            # Geração determinística do corpus e fluxo de produção
 │   ├── preprocessing.py                # Auditoria SHA-256, split 80/20 e ColumnTransformer
 │   ├── modeling.py                     # Validação cruzada 5-Fold GridSearchCV (Baseline, LR, RF)
-│   ├── evaluation.py                   # Métricas no teste isolado (N=300), limiar CV (F2), XAI e gráficos
+│   ├── evaluation.py                   # Métricas no teste isolado (N=300), limiar CV (F2), erros e XAI
 │   ├── knowledge_base.py               # Gestão persistente da Base de Conhecimento (JSON)
 │   ├── monitor_engine.py               # Motor contínuo LogMonitorAI + auditoria JSONL (SHA-256)
 │   ├── human_retraining.py             # Ciclo HITL, proteção anti-poisoning e Quality Gate
@@ -73,7 +73,7 @@ Este comando executa sequencialmente:
 4. Avaliação única no conjunto de teste isolado (`N = 300`) com limiar padrão (`0.50`) e limiar CV (`0.30`, otimizado em *out-of-fold* por $F_2$-Score).
 5. Cálculo de XAI global (*Permutation Importance*, *Gini*, *Odds Ratios*) e local contrafactual.
 6. Simulação do agente contínuo `LogMonitorAI`, escalamento de códigos inéditos (`512`, `618`), retreinamento HITL com *Quality Gate* e validação de reincidência.
-7. Exportação das métricas em `outputs/metrics/experiment_summary.json`, auditoria em `outputs/metrics/monitor_audit.jsonl` e modelo em `outputs/models/best_model.joblib` (a geração automática de figuras em `outputs/figures/` está desativada por omissão; ativável via `executar_pipeline_completo(gerar_figuras=True)`).
+7. Exportação das métricas em `outputs/metrics/experiment_summary.json`, auditoria em `outputs/metrics/monitor_audit.jsonl` e modelo em `outputs/models/best_model.joblib`.
 
 ### 2. Executar os Testes Automatizados (`pytest`)
 ```powershell

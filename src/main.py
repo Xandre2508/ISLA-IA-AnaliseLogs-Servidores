@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
 import joblib
@@ -11,10 +10,8 @@ import joblib
 # DE ONDE VÊM: `config/settings.py` centraliza caminhos de ficheiros e a seed=42
 from config.settings import (
     AUDIT_LOG_PATH,
-    BASE_DIR,
     BEST_MODEL_PATH,
     DATASET_PATH,
-    FIGURES_DIR,
     KNOWLEDGE_BASE_PATH,
     METRICS_DIR,
     MODELS_DIR,
@@ -28,7 +25,6 @@ from src.evaluation import (
     avaliar_com_limiar_cv,
     avaliar_em_teste,
     calcular_xai,
-    gerar_todas_figuras,
     otimizar_limiar_cv,
 )
 from src.human_retraining import CicloRetreinoHumano
@@ -83,12 +79,10 @@ RESOLUCOES_HUMANAS_EXEMPLO: dict[str, dict[str, Any]] = {
 }
 
 
-def executar_pipeline_completo(gerar_figuras: bool = False) -> dict[str, Any]:
+def executar_pipeline_completo() -> dict[str, Any]:
     """Orquestra ponta-a-ponta dados, treino CV, teste isolado, XAI, motor e HITL."""
     METRICS_DIR.mkdir(parents=True, exist_ok=True)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    if gerar_figuras:
-        FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     if AUDIT_LOG_PATH.exists():
         AUDIT_LOG_PATH.unlink()
 
@@ -157,28 +151,8 @@ def executar_pipeline_completo(gerar_figuras: bool = False) -> dict[str, Any]:
     evento_512_repetido = {**stream_producao[3], "evento_id": "LIVE-2026-204-RECORRENTE"}
     decisao_pos_retreino = monitor.processar_evento(evento_512_repetido)
 
-    # PASSO 9: Geração de figuras desativada por omissão (ativável com `gerar_figuras=True`)
+    # PASSO 9: Grava o sumário completo em JSON (`outputs/metrics/experiment_summary.json`)
     retreino_metrics = {k: v for k, v in retreino_res.items() if k != "modelo_retreinado"}
-    figuras: dict[str, Path] = {}
-    if gerar_figuras:
-        figuras = gerar_todas_figuras(
-            models=models,
-            unconstrained_info=treino_info["unconstrained_rf"],
-            cv_results=cv_results,
-            test_results=test_results_raw,
-            xai_info=xai_info,
-            error_analysis=error_analysis,
-            retraining_summary=retreino_metrics,
-            X_train=X_train,
-            y_train=y_train,
-            X_test=X_test,
-            y_test=y_test,
-            figures_dir=FIGURES_DIR,
-            limiar_info=limiar_info,
-            rf_limiar_test=rf_limiar_test_raw,
-        )
-
-    # PASSO 10: Grava o sumário completo em JSON (`outputs/metrics/experiment_summary.json`)
     relatorio_metricas = {
         "auditoria_dataset": auditoria,
         "melhores_hiperparametros": treino_info["best_params"],
@@ -203,10 +177,6 @@ def executar_pipeline_completo(gerar_figuras: bool = False) -> dict[str, Any]:
         "decisoes_monitor_fase1": decisoes_fase1,
         "retreinamento_hitl": retreino_metrics,
         "decisao_512_pos_retreino": decisao_pos_retreino,
-        "figuras_geradas": {
-            k: str(Path(v).resolve().relative_to(BASE_DIR.resolve()).as_posix())
-            for k, v in figuras.items()
-        },
     }
     (METRICS_DIR / "experiment_summary.json").write_text(
         json.dumps(relatorio_metricas, ensure_ascii=False, indent=2),
