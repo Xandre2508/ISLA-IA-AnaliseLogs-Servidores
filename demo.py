@@ -103,9 +103,57 @@ def _obter_codigo_demo(auto: bool, codigo_cli: str, kb: KnowledgeBase) -> str:
         return escolhido
 
 
+def _obter_metricas_demo(auto: bool) -> dict[str, Any]:
+    """Permite usar métricas padrão de falha ou introduzir métricas novas ao vivo."""
+    padrao = {
+        "servidor_id": "srv-files-03",
+        "utilizador_final": "joao.silva@empresa.pt",
+        "hora_atualizacao": 2,
+        "dia_semana": 4,
+        "utilizacao_ram": 89.5,
+        "carga_cpu": 82.0,
+        "freq_warnings_logs": 15,
+    }
+    if auto:
+        return padrao
+
+    resp = input(
+        "\n[DEMO] Usar telemetria padrão de incidente (RAM 89.5%, CPU 82%, 15 warnings, 02h)? "
+        "[ENTER = sim / 'n' = personalizar]: "
+    ).strip().lower()
+    if resp not in ("n", "nao", "não"):
+        return padrao
+
+    def _ler_num(label: str, default: float, minimo: float, maximo: float, is_int: bool = False) -> float | int:
+        while True:
+            bruto = input(f"  {label} [ENTER = {default}]: ").strip().replace(",", ".")
+            if not bruto:
+                return int(default) if is_int else float(default)
+            try:
+                val = int(bruto) if is_int else float(bruto)
+                if minimo <= val <= maximo:
+                    return val
+                print(f"  ! Valor fora dos limites físicos ({minimo} a {maximo}).")
+            except ValueError:
+                print("  ! Introduza um número válido.")
+
+    servidor = input(f"  ID do servidor [ENTER = {padrao['servidor_id']}]: ").strip() or padrao["servidor_id"]
+    utilizador = input(f"  Email do utilizador [ENTER = {padrao['utilizador_final']}]: ").strip() or padrao["utilizador_final"]
+    return {
+        "servidor_id": servidor,
+        "utilizador_final": utilizador,
+        "utilizacao_ram": _ler_num("Utilização de RAM (%)", padrao["utilizacao_ram"], 0.0, 100.0),
+        "carga_cpu": _ler_num("Carga de CPU (%)", padrao["carga_cpu"], 0.0, 100.0),
+        "freq_warnings_logs": _ler_num("Warnings nos últimos 15 min", padrao["freq_warnings_logs"], 0, 200, is_int=True),
+        "hora_atualizacao": _ler_num("Hora (0-23)", padrao["hora_atualizacao"], 0, 23, is_int=True),
+        "dia_semana": _ler_num("Dia da semana (0=Seg .. 6=Dom)", padrao["dia_semana"], 0, 6, is_int=True),
+    }
+
+
 def _construir_resolucao_humana(auto: bool, codigo: str) -> dict[str, dict[str, Any]]:
-    """Obtém a solução da equipa de engenharia para o código inédito (default ou ao vivo)."""
+    """Obtém a análise da equipa humana para o código inédito (default em --auto ou escrita ao vivo)."""
     titulo_padrao = f"Falha Crítica de Montagem NFS / Partilha Corporativa (Código {codigo})"
+    severidade_padrao = "CRÍTICA"
     causa_padrao = "Perda temporária de montagem de rede corporativa sob pico de RAM e avisos."
     passos_padrao = [
         "1. Guardar ficheiros locais pendentes no Ambiente de Trabalho.",
@@ -114,16 +162,42 @@ def _construir_resolucao_humana(auto: bool, codigo: str) -> dict[str, dict[str, 
     ]
 
     if not auto:
-        print("\n[EQUIPA HUMANA] Simulação da resposta do engenheiro ao alerta:")
-        titulo_custom = input(f"  Título da causa técnica [ENTER = padrão]: ").strip()
+        print(f"\n[EQUIPA HUMANA] Análise manual do incidente inédito (Código {codigo}):")
+        print("  (A IA não conhece este erro — como engenheiro humano, defina a causa e a solução)")
+
+        titulo_custom = input(f"  Título do erro [ENTER = {titulo_padrao}]: ").strip()
         if titulo_custom:
             titulo_padrao = titulo_custom
+
+        while True:
+            causa_custom = input("  Causa raiz encontrada por si (ou 'padrao' p/ exemplo): ").strip()
+            if causa_custom.lower() in ("padrao", "padrão"):
+                break
+            if causa_custom:
+                causa_padrao = causa_custom
+                break
+            print("  ! Escreva a causa raiz que identificou (ou escreva 'padrao').")
+
+        sev_custom = input(f"  Severidade (BAIXA / MEDIA / ALTA / CRITICA) [ENTER = {severidade_padrao}]: ").strip().upper()
+        if sev_custom:
+            severidade_padrao = sev_custom
+
+        print("  Passos de solução para enviar ao utilizador final:")
+        passo_1 = input("    Passo 1 [ENTER = usar 3 passos de exemplo]: ").strip()
+        if passo_1:
+            passos_custom = [passo_1 if passo_1.startswith("1.") else f"1. {passo_1}"]
+            for num in (2, 3):
+                p_extra = input(f"    Passo {num} (opcional, ENTER para terminar): ").strip()
+                if not p_extra:
+                    break
+                passos_custom.append(p_extra if p_extra.startswith(f"{num}.") else f"{num}. {p_extra}")
+            passos_padrao = passos_custom
 
     return {
         codigo: {
             "estado_confirmado": 1,
             "titulo": titulo_padrao,
-            "severidade": "CRÍTICA",
+            "severidade": severidade_padrao,
             "causa_raiz": causa_padrao,
             "mensagem_utilizador_final": (
                 f"Detetámos uma falha conhecida aprendida pela engenharia (Código {codigo}). "
@@ -201,16 +275,11 @@ def executar_demo(auto: bool = False, do_zero: bool = False, codigo_cli: str = "
     # ------------------------------------------------------------------ FASE 3
     _pausa(auto)
     codigo_novo = _obter_codigo_demo(auto=auto, codigo_cli=codigo_cli, kb=kb)
+    metricas_novo = _obter_metricas_demo(auto=auto)
     _imprimir_titulo("FASE 3", f"Erro Inédito em Produção (Código {codigo_novo} — Nunca Visto!)")
     ev_novo = {
         "evento_id": "DEMO-003",
-        "servidor_id": "srv-files-03",
-        "utilizador_final": "joao.silva@empresa.pt",
-        "hora_atualizacao": 2,
-        "dia_semana": 4,
-        "utilizacao_ram": 89.5,
-        "carga_cpu": 82.0,
-        "freq_warnings_logs": 15,
+        **metricas_novo,
         "codigo_log": codigo_novo,
     }
     res_3 = monitor.processar_evento(ev_novo)
@@ -250,6 +319,9 @@ def executar_demo(auto: bool = False, do_zero: bool = False, codigo_cli: str = "
     print(f"Recall 5-Fold CV      : {rt['recall_cv_antes']:.4f} -> {rt['recall_cv_depois']:.4f}")
     print(f"Cobertura novo código : {rt['cobertura_novos_antes']:.0%} -> {rt['cobertura_novos_depois']:.0%}")
     print(f"KB atualizada         : {kb.listar_codigos()}")
+    sol_aprendida = kb.obter_solucao(codigo_novo)
+    if sol_aprendida:
+        print(f"Causa raiz gravada    : {sol_aprendida['causa_raiz']}")
 
     # ------------------------------------------------------------------ FASE 5
     _pausa(auto)
@@ -257,6 +329,8 @@ def executar_demo(auto: bool = False, do_zero: bool = False, codigo_cli: str = "
     ev_reincidencia = {**ev_novo, "evento_id": "DEMO-004"}
     res_5 = monitor.processar_evento(ev_reincidencia)
     print(f"Ação               : {res_5['acao']} | Probabilidade falha: {res_5['prob_falha']:.4f}")
+    if sol_aprendida:
+        print(f"Causa raiz na KB   : {sol_aprendida['causa_raiz']} (Severidade: {sol_aprendida['severidade']})")
     print("\n--- Nova Mensagem Enviada Automaticamente ao Utilizador Final ---")
     print(res_5["notificacao_utilizador_final"])
     print(f"\nAuditoria SHA-256 registada em: {AUDIT_LOG_PATH}")
