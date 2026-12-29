@@ -1,16 +1,25 @@
-"""Demonstração interativa ponta-a-ponta (do 0) do sistema LogSentinel IA.
+"""Demonstração em fluxo contínuo (leitura sequencial de logs do 0) do LogSentinel IA.
+
+Simula o servidor a receber logs em tempo real, linha a linha:
+- Logs normais (código 100): passam discretamente para auditoria.
+- Erros conhecidos (ex.: 204, 307): destaca o diagnóstico XAI e envia a solução ao utilizador.
+- Erro inédito (ex.: 707 ou outro definido ao vivo): suspende a automação, alerta a
+  engenharia, permite escrever a causa raiz e os passos (HITL), executa o retreino
+  com Quality Gate e retoma a leitura — resolvendo a reincidência logo a seguir.
 
 Modos de utilização:
-    python demo.py              # Demo interativa passo a passo (para apresentar ao vivo)
-    python demo.py --auto       # Executa todas as fases automaticamente sem pausas
-    python demo.py --do-zero    # Re-executa o treino completo (src.main) e depois a demo
-    python demo.py --reset      # Repõe apenas a Base de Conhecimento e filas ao Estado 0
+    python demo.py              # Demo interativa em stream (para apresentar ao vivo)
+    python demo.py --auto       # Corre todo o stream + HITL sem pausas interativas
+    python demo.py --do-zero    # Re-treina todo o modelo (src.main) antes de iniciar o stream
+    python demo.py --csv 15     # Lê os primeiros N logs reais de data/logs_servidor.csv
+    python demo.py --reset      # Repõe a Base de Conhecimento e filas ao Estado 0
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +35,8 @@ from config.settings import (
     METRICS_DIR,
     RANDOM_SEED,
     UNKNOWN_LOGS_PATH,
-    ZONA_INCERTEZA_MIN,
     ZONA_INCERTEZA_MAX,
+    ZONA_INCERTEZA_MIN,
 )
 from src.human_retraining import CicloRetreinoHumano
 from src.knowledge_base import KnowledgeBase
@@ -37,15 +46,15 @@ from src.monitor_engine import LogMonitorAI
 SUMMARY_PATH: Path = METRICS_DIR / "experiment_summary.json"
 
 
-def _pausa(auto: bool, mensagem: str = "Prima ENTER para avançar para a próxima fase...") -> None:
+def _pausa(auto: bool, mensagem: str = "Prima ENTER para continuar a ler os logs...") -> None:
     if not auto:
         input(f"\n[DEMO] {mensagem}")
 
 
-def _imprimir_titulo(fase: str, descricao: str) -> None:
+def _imprimir_titulo(titulo: str, subtitulo: str) -> None:
     barra = "=" * 78
     print(f"\n{barra}")
-    print(f" {fase} — {descricao}")
+    print(f" {titulo} — {subtitulo}")
     print(barra)
 
 
@@ -79,18 +88,16 @@ def _carregar_ou_treinar_artefactos(do_zero: bool) -> tuple[Any, dict[str, Any]]
 
 
 def _obter_codigo_demo(auto: bool, codigo_cli: str, kb: KnowledgeBase) -> str:
-    """Seleciona um código inédito válido para demonstrar o escalamento humano."""
+    """Seleciona um código inédito válido para simular no fluxo de logs."""
     codigo_sugerido = codigo_cli.strip() or "707"
     codigos_existentes = {"100", "999"} | set(kb.listar_codigos())
 
     if auto:
-        if codigo_sugerido in codigos_existentes:
-            return "707"
-        return codigo_sugerido
+        return "707" if codigo_sugerido in codigos_existentes else codigo_sugerido
 
     while True:
         entrada = input(
-            f"\n[DEMO] Introduza um código de erro inédito para testar (ex.: 707, 808) "
+            f"\n[CONFIG] Código de erro inédito a injetar no stream (ex.: 707, 808) "
             f"[ENTER = {codigo_sugerido}]: "
         ).strip()
         escolhido = entrada or codigo_sugerido
@@ -98,13 +105,13 @@ def _obter_codigo_demo(auto: bool, codigo_cli: str, kb: KnowledgeBase) -> str:
             print("  ! Use apenas dígitos ou letras simples (ex.: 707).")
             continue
         if escolhido in codigos_existentes:
-            print(f"  ! O código '{escolhido}' já existe na Base de Conhecimento {sorted(codigos_existentes)}. Escolha um código novo.")
+            print(f"  ! O código '{escolhido}' já é conhecido {sorted(codigos_existentes)}. Escolha um código inédito.")
             continue
         return escolhido
 
 
 def _obter_metricas_demo(auto: bool) -> dict[str, Any]:
-    """Permite usar métricas padrão de falha ou introduzir métricas novas ao vivo."""
+    """Permite usar métricas padrão para o erro inédito ou escrever telemetria nova ao vivo."""
     padrao = {
         "servidor_id": "srv-files-03",
         "utilizador_final": "joao.silva@empresa.pt",
@@ -118,7 +125,7 @@ def _obter_metricas_demo(auto: bool) -> dict[str, Any]:
         return padrao
 
     resp = input(
-        "\n[DEMO] Usar telemetria padrão de incidente (RAM 89.5%, CPU 82%, 15 warnings, 02h)? "
+        "[CONFIG] Usar telemetria padrão no erro inédito (RAM 89.5%, CPU 82%, 15 warnings, 02h)? "
         "[ENTER = sim / 'n' = personalizar]: "
     ).strip().lower()
     if resp not in ("n", "nao", "não"):
@@ -162,8 +169,7 @@ def _construir_resolucao_humana(auto: bool, codigo: str) -> dict[str, dict[str, 
     ]
 
     if not auto:
-        print(f"\n[EQUIPA HUMANA] Análise manual do incidente inédito (Código {codigo}):")
-        print("  (A IA não conhece este erro — como engenheiro humano, defina a causa e a solução)")
+        print(f"\n[EQUIPA HUMANA] A IA parou por desconhecer o Código {codigo}. Defina a análise técnica:")
 
         titulo_custom = input(f"  Título do erro [ENTER = {titulo_padrao}]: ").strip()
         if titulo_custom:
@@ -208,9 +214,162 @@ def _construir_resolucao_humana(auto: bool, codigo: str) -> dict[str, dict[str, 
     }
 
 
+def _construir_stream_demo(codigo_novo: str, metricas_novo: dict[str, Any]) -> list[dict[str, Any]]:
+    """Cria uma sequência contínua realista de 10 logs (normais, conhecidos, inédito e reincidência)."""
+    ev_inedito_1 = {
+        "evento_id": "LIVE-006",
+        "timestamp": "09:14:22",
+        **metricas_novo,
+        "codigo_log": codigo_novo,
+        "mensagem_log": f"CRITICAL [srv-mon] Anomalia não catalogada detetada (Código {codigo_novo}).",
+    }
+    ev_inedito_2 = {
+        "evento_id": "LIVE-009",
+        "timestamp": "09:19:45",
+        **metricas_novo,
+        "codigo_log": codigo_novo,
+        "mensagem_log": f"CRITICAL [srv-mon] Novo evento recorrente detetado (Código {codigo_novo}).",
+    }
+    return [
+        {
+            "evento_id": "LIVE-001", "timestamp": "09:01:05", "servidor_id": "srv-app-01",
+            "utilizador_final": "ana.ferreira@empresa.pt", "hora_atualizacao": 9, "dia_semana": 2,
+            "utilizacao_ram": 36.2, "carga_cpu": 28.4, "freq_warnings_logs": 1, "codigo_log": "100",
+            "mensagem_log": "INFO Verificação periódica concluída.",
+        },
+        {
+            "evento_id": "LIVE-002", "timestamp": "09:03:40", "servidor_id": "srv-auth-02",
+            "utilizador_final": "tiago.silva@empresa.pt", "hora_atualizacao": 9, "dia_semana": 2,
+            "utilizacao_ram": 44.8, "carga_cpu": 39.1, "freq_warnings_logs": 2, "codigo_log": "100",
+            "mensagem_log": "INFO Autenticação LDAP operacional.",
+        },
+        {
+            "evento_id": "LIVE-003", "timestamp": "09:06:12", "servidor_id": "srv-db-02",
+            "utilizador_final": "bruno.costa@empresa.pt", "hora_atualizacao": 2, "dia_semana": 4,
+            "utilizacao_ram": 92.0, "carga_cpu": 81.0, "freq_warnings_logs": 14, "codigo_log": "204",
+            "mensagem_log": "ERROR [patch-agent] Memory Leak crítico acima de 90%.",
+        },
+        {
+            "evento_id": "LIVE-004", "timestamp": "09:08:50", "servidor_id": "srv-api-01",
+            "utilizador_final": "ines.martins@empresa.pt", "hora_atualizacao": 10, "dia_semana": 2,
+            "utilizacao_ram": 41.5, "carga_cpu": 33.0, "freq_warnings_logs": 1, "codigo_log": "100",
+            "mensagem_log": "INFO Healthcheck API 200 OK.",
+        },
+        {
+            "evento_id": "LIVE-005", "timestamp": "09:11:18", "servidor_id": "srv-web-01",
+            "utilizador_final": "ana.ferreira@empresa.pt", "hora_atualizacao": 10, "dia_semana": 2,
+            "utilizacao_ram": 49.0, "carga_cpu": 37.5, "freq_warnings_logs": 2, "codigo_log": "100",
+            "mensagem_log": "INFO Cache de sessão atualizada.",
+        },
+        ev_inedito_1,
+        {
+            "evento_id": "LIVE-007", "timestamp": "09:16:02", "servidor_id": "srv-app-01",
+            "utilizador_final": "diogo.ferreira@empresa.pt", "hora_atualizacao": 11, "dia_semana": 2,
+            "utilizacao_ram": 39.0, "carga_cpu": 30.2, "freq_warnings_logs": 1, "codigo_log": "100",
+            "mensagem_log": "INFO Telemetria normal.",
+        },
+        {
+            "evento_id": "LIVE-008", "timestamp": "09:17:30", "servidor_id": "srv-net-01",
+            "utilizador_final": "carla.mendes@empresa.pt", "hora_atualizacao": 14, "dia_semana": 3,
+            "utilizacao_ram": 76.2, "carga_cpu": 82.0, "freq_warnings_logs": 13, "codigo_log": "307",
+            "mensagem_log": "ERROR [net-gateway] Timeout ao pool SQL (30000ms).",
+        },
+        ev_inedito_2,
+        {
+            "evento_id": "LIVE-010", "timestamp": "09:22:10", "servidor_id": "srv-web-02",
+            "utilizador_final": "tiago.silva@empresa.pt", "hora_atualizacao": 11, "dia_semana": 2,
+            "utilizacao_ram": 35.4, "carga_cpu": 27.1, "freq_warnings_logs": 0, "codigo_log": "100",
+            "mensagem_log": "INFO Verificação concluída sem alertas.",
+        },
+    ]
+
+
+def _executar_retreino_hitl(
+    monitor: LogMonitorAI,
+    kb: KnowledgeBase,
+    best_rf_params: dict[str, Any],
+    codigo_novo: str,
+    auto: bool,
+) -> dict[str, Any]:
+    """Lê a fila pendente, recolhe a análise humana e promove modelo se passar no Quality Gate."""
+    ciclo = CicloRetreinoHumano(
+        knowledge_base=kb,
+        unknown_logs_path=UNKNOWN_LOGS_PATH,
+        human_resolved_path=HUMAN_RESOLVED_PATH,
+    )
+    pendentes = ciclo.ler_fila_pendentes()
+    print(f"\n  [HITL] Fila pendente ({UNKNOWN_LOGS_PATH.name}): {len(pendentes)} registo(s)")
+
+    resolucoes = _construir_resolucao_humana(auto=auto, codigo=codigo_novo)
+    df_historico = pd.read_csv(DATASET_PATH)
+
+    rt = ciclo.executar_ciclo_retreino(
+        df_historico=df_historico,
+        resolucoes_humanas=resolucoes,
+        best_rf_params=best_rf_params,
+        seed=RANDOM_SEED,
+    )
+    monitor.atualizar_modelo(rt["modelo_retreinado"])
+    sol_gravada = kb.obter_solucao(codigo_novo)
+
+    print(f"\n  [RETREINO HITL CONCLUÍDO]")
+    print(f"  Quality Gate aprovado : {rt['aprovado_quality_gate']}")
+    print(f"  Códigos aprendidos    : {rt['codigos_aprendidos']} (+{rt['n_registos_adicionados_treino']} registos)")
+    print(f"  Recall 5-Fold CV      : {rt['recall_cv_antes']:.4f} -> {rt['recall_cv_depois']:.4f}")
+    print(f"  Cobertura novo código : {rt['cobertura_novos_antes']:.0%} -> {rt['cobertura_novos_depois']:.0%}")
+    if sol_gravada:
+        print(f"  Causa raiz gravada    : {sol_gravada['causa_raiz']}")
+    print(f"  KB atualizada         : {kb.listar_codigos()}")
+    return rt
+
+
+def executar_stream_csv(limite: int, do_zero: bool = False) -> None:
+    """Lê os primeiros N registos reais de data/logs_servidor.csv e mostra a decisão de cada um."""
+    _imprimir_titulo("MODO LEITURA CSV", f"Análise sequencial dos primeiros {limite} logs de {DATASET_PATH.name}")
+    modelo, summary = _carregar_ou_treinar_artefactos(do_zero=do_zero)
+    kb = repor_estado_inicial()
+    limiar_cv = float(summary["otimizacao_limiar_cv"]["melhor_limiar_f2"])
+
+    monitor = LogMonitorAI(
+        model=modelo,
+        knowledge_base=kb,
+        xai_info=summary["xai"],
+        limiar_decisao=limiar_cv,
+        zona_incerteza=(ZONA_INCERTEZA_MIN, ZONA_INCERTEZA_MAX),
+        unknown_logs_path=UNKNOWN_LOGS_PATH,
+        audit_log_path=AUDIT_LOG_PATH,
+    )
+
+    df = pd.read_csv(DATASET_PATH, dtype={"codigo_log": str}).head(limite)
+    contagem = {"NORMAL": 0, "CONHECIDO": 0, "ESCALADO": 0}
+    for idx, row in df.iterrows():
+        ev = row.to_dict()
+        res = monitor.processar_evento(ev)
+        cab = (
+            f"[{idx + 1:02d}/{len(df):02d}] {ev['evento_id']} | {ev['servidor_id']} | "
+            f"Cod={res['codigo_log']} | RAM={ev['utilizacao_ram']:.1f}% CPU={ev['carga_cpu']:.1f}% "
+            f"Warn={ev['freq_warnings_logs']} | Risco={res['prob_falha']:.1%}"
+        )
+        if res["acao"] == "OPERACAO_NORMAL_MONITORIZADA":
+            contagem["NORMAL"] += 1
+            print(f"{cab} -> [NORMAL]")
+        elif res["acao"] == "SOLUCAO_ENVIADA_UTILIZADOR_FINAL":
+            contagem["CONHECIDO"] += 1
+            print(f"{cab} -> [ERRO CONHECIDO -> SOLUÇÃO ENVIADA]")
+            print(f"    Diagnóstico: {res['titulo_erro']}")
+        else:
+            contagem["ESCALADO"] += 1
+            print(f"{cab} -> [DESCONHECIDO/INCERTO -> ESCALADO À ENGENHARIA]")
+
+    print(
+        f"\n[RESUMO CSV] Lidos={len(df)} | Normais={contagem['NORMAL']} | "
+        f"Conhecidos resolvidos={contagem['CONHECIDO']} | Escalados={contagem['ESCALADO']}"
+    )
+
+
 def executar_demo(auto: bool = False, do_zero: bool = False, codigo_cli: str = "707") -> None:
-    """Executa a demonstração completa em 5 fases a partir do Estado 0."""
-    _imprimir_titulo("FASE 0", "Preparação do Estado Inicial (Base Limpa)")
+    """Executa a demonstração em stream contínuo de logs com paragem automática nos erros."""
+    _imprimir_titulo("ESTADO 0", "Preparação do Monitor Contínuo LogSentinel IA")
     modelo, summary = _carregar_ou_treinar_artefactos(do_zero=do_zero)
     kb = repor_estado_inicial()
 
@@ -230,124 +389,104 @@ def executar_demo(auto: bool = False, do_zero: bool = False, codigo_cli: str = "
         audit_log_path=AUDIT_LOG_PATH,
     )
 
-    print(f"Modelo carregado       : Random Forest regularizada ({BEST_MODEL_PATH.name})")
-    print(f"Limiar operacional CV  : {limiar_cv:.2f} (otimizado para Recall/F2 em 5-Fold CV)")
-    print(f"Códigos iniciais na KB : {kb.listar_codigos()}")
-    print(f"Fila de desconhecidos  : {UNKNOWN_LOGS_PATH} (vazia)")
+    print(f"Modelo ativo          : Random Forest regularizada ({BEST_MODEL_PATH.name})")
+    print(f"Limiar operacional CV : {limiar_cv:.2f} (otimizado para Recall/F2 em 5-Fold CV)")
+    print(f"Códigos na KB inicial : {kb.listar_codigos()}")
+    print(f"Fila de desconhecidos : {UNKNOWN_LOGS_PATH.name} (vazia)")
 
-    # ------------------------------------------------------------------ FASE 1
-    _pausa(auto)
-    _imprimir_titulo("FASE 1", "Evento de Rotina (Código 100 — Operação Normal)")
-    ev_normal = {
-        "evento_id": "DEMO-001",
-        "servidor_id": "srv-app-01",
-        "utilizador_final": "ana.ferreira@empresa.pt",
-        "hora_atualizacao": 11,
-        "dia_semana": 2,
-        "utilizacao_ram": 38.0,
-        "carga_cpu": 32.0,
-        "freq_warnings_logs": 1,
-        "codigo_log": "100",
-    }
-    res_1 = monitor.processar_evento(ev_normal)
-    print(f"Ação               : {res_1['acao']} | Probabilidade falha: {res_1['prob_falha']:.4f}")
-    print(f"Notificação user   : {res_1['notificacao_utilizador_final']}")
-
-    # ------------------------------------------------------------------ FASE 2
-    _pausa(auto)
-    _imprimir_titulo("FASE 2", "Erro Conhecido na Base de Conhecimento (Código 204)")
-    ev_conhecido = {
-        "evento_id": "DEMO-002",
-        "servidor_id": "srv-db-02",
-        "utilizador_final": "bruno.costa@empresa.pt",
-        "hora_atualizacao": 2,
-        "dia_semana": 4,
-        "utilizacao_ram": 92.0,
-        "carga_cpu": 81.0,
-        "freq_warnings_logs": 14,
-        "codigo_log": "204",
-    }
-    res_2 = monitor.processar_evento(ev_conhecido)
-    print(f"Ação               : {res_2['acao']} | Probabilidade falha: {res_2['prob_falha']:.4f}")
-    print("\n--- Mensagem Enviada Automaticamente ao Utilizador Final ---")
-    print(res_2["notificacao_utilizador_final"])
-
-    # ------------------------------------------------------------------ FASE 3
-    _pausa(auto)
     codigo_novo = _obter_codigo_demo(auto=auto, codigo_cli=codigo_cli, kb=kb)
     metricas_novo = _obter_metricas_demo(auto=auto)
-    _imprimir_titulo("FASE 3", f"Erro Inédito em Produção (Código {codigo_novo} — Nunca Visto!)")
-    ev_novo = {
-        "evento_id": "DEMO-003",
-        **metricas_novo,
-        "codigo_log": codigo_novo,
-    }
-    res_3 = monitor.processar_evento(ev_novo)
-    print(f"Ação               : {res_3['acao']} | Probabilidade falha: {res_3['prob_falha']:.4f}")
-    print(f"\nMensagem ao utilizador final:\n  {res_3['notificacao_utilizador_final']}")
-    print(f"\nAlerta enviado à equipa humana:\n  {res_3['notificacao_equipa_humana']}")
-    print(f"\nGuardado em fila   : {UNKNOWN_LOGS_PATH}")
+    stream = _construir_stream_demo(codigo_novo=codigo_novo, metricas_novo=metricas_novo)
 
-    # ------------------------------------------------------------------ FASE 4
-    _pausa(auto)
-    _imprimir_titulo("FASE 4", f"Análise Humana + Retreino HITL + Quality Gate (Código {codigo_novo})")
-    # O QUE FAZ: Lê o log inédito guardado na fila, aplica validação anti-poisoning, retreina e verifica Quality Gate
-    # PORQUÊ: Fecha o ciclo Human-in-the-Loop (HITL) — só promove o novo modelo se não degradar Recall/F1
-    ciclo = CicloRetreinoHumano(
-        knowledge_base=kb,
-        unknown_logs_path=UNKNOWN_LOGS_PATH,
-        human_resolved_path=HUMAN_RESOLVED_PATH,
-    )
-    pendentes = ciclo.ler_fila_pendentes()
-    print(f"Logs pendentes lidos da fila : {len(pendentes)} (evento {pendentes[0]['evento_id']}, código '{pendentes[0]['codigo_log']}')")
+    _pausa(auto, "Prima ENTER para iniciar a leitura contínua dos logs do servidor...")
+    _imprimir_titulo("MONITORIZAÇÃO EM TEMPO REAL", f"A analisar fluxo contínuo de {len(stream)} logs")
 
-    resolucoes = _construir_resolucao_humana(auto=auto, codigo=codigo_novo)
-    df_historico = pd.read_csv(DATASET_PATH)
+    stats = {"normais": 0, "conhecidos": 0, "aprendidos": 0, "reincidencias": 0}
+    aprendido_nesta_sessao = False
+    atraso_linha = 0.0 if auto else 0.45
 
-    rt = ciclo.executar_ciclo_retreino(
-        df_historico=df_historico,
-        resolucoes_humanas=resolucoes,
-        best_rf_params=best_rf_params,
-        seed=RANDOM_SEED,
-    )
-    # Atualiza o modelo ativo em memória sem precisar de reiniciar o monitor do servidor
-    monitor.atualizar_modelo(rt["modelo_retreinado"])
+    for idx, ev in enumerate(stream, start=1):
+        if atraso_linha > 0:
+            time.sleep(atraso_linha)
 
-    print(f"\nQuality Gate aprovado : {rt['aprovado_quality_gate']}")
-    print(f"Códigos aprendidos    : {rt['codigos_aprendidos']}")
-    print(f"Registos incorporados : +{rt['n_registos_adicionados_treino']}")
-    print(f"Recall 5-Fold CV      : {rt['recall_cv_antes']:.4f} -> {rt['recall_cv_depois']:.4f}")
-    print(f"Cobertura novo código : {rt['cobertura_novos_antes']:.0%} -> {rt['cobertura_novos_depois']:.0%}")
-    print(f"KB atualizada         : {kb.listar_codigos()}")
-    sol_aprendida = kb.obter_solucao(codigo_novo)
-    if sol_aprendida:
-        print(f"Causa raiz gravada    : {sol_aprendida['causa_raiz']}")
+        res = monitor.processar_evento(ev)
+        prefixo = (
+            f"[{idx:02d}/{len(stream):02d}] {ev['timestamp']} | {ev['servidor_id']} | "
+            f"Cod={res['codigo_log']} | RAM={ev['utilizacao_ram']:.1f}% CPU={ev['carga_cpu']:.1f}% "
+            f"Warn={ev['freq_warnings_logs']} | Risco={res['prob_falha']:.1%}"
+        )
 
-    # ------------------------------------------------------------------ FASE 5
-    _pausa(auto)
-    _imprimir_titulo("FASE 5", f"Reincidência do Código {codigo_novo} Pós-Retreino (Aprendizagem Efetiva)")
-    ev_reincidencia = {**ev_novo, "evento_id": "DEMO-004"}
-    res_5 = monitor.processar_evento(ev_reincidencia)
-    print(f"Ação               : {res_5['acao']} | Probabilidade falha: {res_5['prob_falha']:.4f}")
-    if sol_aprendida:
-        print(f"Causa raiz na KB   : {sol_aprendida['causa_raiz']} (Severidade: {sol_aprendida['severidade']})")
-    print("\n--- Nova Mensagem Enviada Automaticamente ao Utilizador Final ---")
-    print(res_5["notificacao_utilizador_final"])
-    print(f"\nAuditoria SHA-256 registada em: {AUDIT_LOG_PATH}")
+        if res["acao"] == "OPERACAO_NORMAL_MONITORIZADA":
+            stats["normais"] += 1
+            print(f"{prefixo} -> [NORMAL] Auditoria registada")
+            continue
+
+        if res["acao"] == "SOLUCAO_ENVIADA_UTILIZADOR_FINAL":
+            if aprendido_nesta_sessao and res["codigo_log"] == codigo_novo:
+                stats["reincidencias"] += 1
+                etiqueta = "REINCIDÊNCIA APRENDIDA -> AUTO-RESOLVIDO!"
+                stats["conhecidos"] += 1
+            else:
+                stats["conhecidos"] += 1
+                etiqueta = "ERRO CONHECIDO -> SOLUÇÃO ENVIADA"
+
+            print(f"\n>>> {prefixo} -> [{etiqueta}]")
+            sol = kb.obter_solucao(res["codigo_log"])
+            if sol:
+                print(f"    Causa raiz (KB) : {sol['causa_raiz']} (Severidade: {sol['severidade']})")
+            print("    --- Mensagem enviada ao utilizador final ---")
+            for linha in res["notificacao_utilizador_final"].splitlines():
+                print(f"    {linha}")
+            print("-" * 78)
+            # Pausa no primeiro erro conhecido (204) e na reincidência pós-HITL para explicação ao professor
+            if res["codigo_log"] == "204" or (aprendido_nesta_sessao and res["codigo_log"] == codigo_novo):
+                _pausa(auto)
+            continue
+
+        # Ramo de erro desconhecido / inédito -> PARA o stream, alerta humanos e aprende via HITL!
+        print(f"\n>>> {prefixo} -> [ERRO DESCONHECIDO! AUTOMAÇÃO SUSPENSA]")
+        print(f"    Utilizador final : {res['notificacao_utilizador_final']}")
+        print(f"    Alerta engenharia: {res['notificacao_equipa_humana']}")
+        print(f"    Guardado em fila : {UNKNOWN_LOGS_PATH}")
+
+        _pausa(auto, f"Prima ENTER para simular a análise humana (HITL) ao Código {codigo_novo}...")
+        _executar_retreino_hitl(
+            monitor=monitor,
+            kb=kb,
+            best_rf_params=best_rf_params,
+            codigo_novo=codigo_novo,
+            auto=auto,
+        )
+        aprendido_nesta_sessao = True
+        stats["aprendidos"] += 1
+        _pausa(auto, "Modelo atualizado! Prima ENTER para retomar a leitura dos próximos logs...")
+
+    _imprimir_titulo("RESUMO DO FLUXO CONTÍNUO", "Monitorização concluída com sucesso")
+    print(f"Logs analisados no stream        : {len(stream)}")
+    print(f"Operação normal (sem incómodo)   : {stats['normais']}")
+    print(f"Erros resolvidos automaticamente : {stats['conhecidos']} (inclui {stats['reincidencias']} reincidência do cód. {codigo_novo})")
+    print(f"Erros inéditos aprendidos (HITL) : {stats['aprendidos']}")
+    print(f"Códigos na KB final              : {kb.listar_codigos()}")
+    print(f"Auditoria SHA-256 gravada em     : {AUDIT_LOG_PATH}")
     print("\n[FIM DA DEMO] Para repor tudo ao Estado 0 antes da próxima execução: python demo.py --reset\n")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Demonstração interativa ponta-a-ponta do LogSentinel IA.")
-    parser.add_argument("--auto", action="store_true", help="Executa todas as fases sem pausas interativas.")
-    parser.add_argument("--do-zero", action="store_true", help="Re-executa o treino completo (src.main) antes da demo.")
+    parser = argparse.ArgumentParser(description="Demonstração em fluxo contínuo de logs do LogSentinel IA.")
+    parser.add_argument("--auto", action="store_true", help="Corre o stream e o HITL automaticamente sem pausas.")
+    parser.add_argument("--do-zero", action="store_true", help="Re-executa o treino completo (src.main) antes do stream.")
     parser.add_argument("--reset", action="store_true", help="Repõe apenas a KB e filas pendentes ao Estado 0 e termina.")
-    parser.add_argument("--codigo", default="707", help="Código de erro inédito a testar na Fase 3 (padrão: 707).")
+    parser.add_argument("--codigo", default="707", help="Código de erro inédito a injetar no stream (padrão: 707).")
+    parser.add_argument("--csv", type=int, default=0, metavar="N", help="Lê e classifica os primeiros N logs reais de logs_servidor.csv.")
     args = parser.parse_args()
 
     if args.reset:
         kb = repor_estado_inicial()
         print(f"[RESET] Estado 0 reposto. Códigos base na KB: {kb.listar_codigos()}")
+        return
+
+    if args.csv > 0:
+        executar_stream_csv(limite=args.csv, do_zero=args.do_zero)
         return
 
     executar_demo(auto=args.auto, do_zero=args.do_zero, codigo_cli=args.codigo)

@@ -76,15 +76,15 @@ pytest -v
 python demo.py
 ```
 
-O guião percorre automaticamente 5 fases (avançando com `ENTER`):
-- **Fase 0 — Estado Inicial Limpo:** Repõe `data/knowledge_base.json` apenas para `{204, 307, 409}` e limpa filas pendentes.
-- **Fase 1 — Operação Normal (`100`):** RAM 38%, CPU 32% → IA regista `OPERACAO_NORMAL_MONITORIZADA`.
-- **Fase 2 — Erro Conhecido (`204`):** RAM 92%, CPU 81%, 14 warnings → IA calcula fatores XAI (`+pp no risco`) e envia os 3 passos de resolução ao utilizador final.
-- **Fase 3 — Erro Inédito (ex.: `707` ou outro código digitado em aula):** O `OneHotEncoder(handle_unknown='ignore')` não falha; a IA deteta o risco elevado e código fora da KB → **não inventa solução**, guarda o log em `data/unknown_logs_queue.jsonl` e envia `[ALERTA ENGENHARIA]` com explicação XAI.
-- **Fase 4 — Validação Humana + Retreino HITL:** Lê a fila pendente, valida anti-poisoning, executa novo treino e só promove o modelo após aprovação no **Quality Gate**.
-- **Fase 5 — Reincidência do Código `707`:** O mesmo erro volta a ocorrer e é agora resolvido **automaticamente** junto do utilizador final!
+O guião lê um fluxo contínuo de **10 logs em tempo real**, mostrando cada linha e parando automaticamente nos erros:
+- **Estado 0:** Repõe `data/knowledge_base.json` apenas para `{204, 307, 409}` e limpa filas pendentes.
+- **Logs normais (`100`):** Passam em fluxo contínuo (`[NORMAL] Auditoria registada`).
+- **Erro conhecido (`204`, `307`):** Para e mostra o diagnóstico XAI (`+pp no risco`) + os 3 passos enviados ao utilizador final.
+- **Erro inédito (`707` ou outro código/métricas escritas em aula):** Para o stream, guarda o log em `data/unknown_logs_queue.jsonl`, envia `[ALERTA ENGENHARIA]` e pede-te ao vivo o **título, causa raiz, severidade e passos** → executa o retreino **HITL + Quality Gate**.
+- **Retoma & Reincidência (`707`):** Retoma a leitura dos próximos logs e resolve **automaticamente** a reincidência com a causa raiz e passos que escreveste!
 
 **Atalhos úteis para a apresentação:**
-- `python demo.py --auto` — Corre as 5 fases de seguida sem pausas.
-- `python demo.py --do-zero` — Re-executa todo o treino (`src.main`) de raiz e inicia logo a demo.
+- `python demo.py --auto` — Corre todo o stream e o HITL de seguida sem pausas.
+- `python demo.py --csv 15` — Lê e classifica os primeiros 15 logs reais de `data/logs_servidor.csv`.
+- `python demo.py --do-zero` — Re-executa todo o treino (`src.main`) de raiz antes do stream.
 - `python demo.py --reset` — Limpa filas e repõe a KB ao Estado 0 entre demonstrações.
