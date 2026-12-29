@@ -1,17 +1,4 @@
-"""Ponto de entrada principal (CLI) do projeto LogSentinel IA.
-
-Executa de forma reprodutível todo o ciclo CRISP-DM:
-1. Geração e auditoria do dataset histórico (`logs_servidor.csv`, N=1500).
-2. Pré-processamento estratificado 80/20 sem fuga de informação.
-3. Treino e afinação (`GridSearchCV`) de Regressão Logística e Random Forest
-   comparados com Baseline (`DummyClassifier`) + controlo de sobreajustamento.
-4. Avaliação em 5-Fold CV e Teste Isolado (20%), otimização de limiar,
-   análise de erros (FN/FP) e Explicabilidade (XAI).
-5. Simulação do motor contínuo no servidor -> contacto ao utilizador final para
-   erros conhecidos vs. guarda de logs desconhecidos para humanos -> análise
-   humana e retreinamento incremental -> validação pós-retreino.
-6. Exportação de métricas JSON, modelo treinado e figuras PNG.
-"""
+"""Ponto de entrada principal (`python -m src.main`) do projeto LogSentinel IA."""
 
 from __future__ import annotations
 
@@ -21,6 +8,7 @@ from typing import Any
 
 import joblib
 
+# DE ONDE VÊM: `config/settings.py` centraliza caminhos de ficheiros e a seed=42
 from config.settings import (
     AUDIT_LOG_PATH,
     BASE_DIR,
@@ -32,6 +20,8 @@ from config.settings import (
     MODELS_DIR,
     RANDOM_SEED,
 )
+
+# DE ONDE VEM cada componente: cada etapa do pipeline vive num módulo especializado em `src/`
 from src.dataset_generator import gerar_dataset_historico, gerar_stream_producao
 from src.evaluation import (
     analisar_erros,
@@ -47,7 +37,8 @@ from src.modeling import treinar_e_afinar_modelos
 from src.monitor_engine import LogMonitorAI
 from src.preprocessing import auditar_dataset, carregar_e_dividir_dados
 
-
+# O QUE FAZ: Simula respostas reais da equipa técnica aos erros inéditos 512, 618 e 999
+# PORQUÊ: Permite reproduzir de forma determinística todo o ciclo Human-in-the-Loop (HITL)
 RESOLUCOES_HUMANAS_EXEMPLO: dict[str, dict[str, Any]] = {
     "512": {
         "estado_confirmado": 1,
@@ -93,7 +84,7 @@ RESOLUCOES_HUMANAS_EXEMPLO: dict[str, dict[str, Any]] = {
 
 
 def executar_pipeline_completo(gerar_figuras: bool = False) -> dict[str, Any]:
-    """Executa todo o pipeline experimental e operacional, devolvendo o sumário."""
+    """Orquestra ponta-a-ponta dados, treino CV, teste isolado, XAI, motor e HITL."""
     METRICS_DIR.mkdir(parents=True, exist_ok=True)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     if gerar_figuras:
@@ -101,43 +92,44 @@ def executar_pipeline_completo(gerar_figuras: bool = False) -> dict[str, Any]:
     if AUDIT_LOG_PATH.exists():
         AUDIT_LOG_PATH.unlink()
 
-    # 1. Gerar e auditar dataset histórico (N=1500, 0 nulos, assinatura SHA-256)
+    # PASSO 1: Gera dataset histórico (`df`, N=1500) e calcula integridade/hash SHA-256 (`auditoria`)
+    # DE ONDE VÊM: `src/dataset_generator.py` e `src/preprocessing.py`
     df = gerar_dataset_historico(n_amostras=1500, seed=RANDOM_SEED, output_path=DATASET_PATH)
     auditoria = auditar_dataset(df, source_path=DATASET_PATH)
 
-    # 2. Divisão estratificada 80/20 sem leakage (300 registos ficam isolados até ao passo 4)
+    # PASSO 2: Separa 80% Treino (`X_train`, `y_train`) e 20% Teste selado (`X_test`, `y_test`)
+    # PORQUÊ: O teste isolado (300 registos) nunca entra na afinação para evitar data leakage
     X_train, X_test, y_train, y_test, _ = carregar_e_dividir_dados(DATASET_PATH)
 
-    # 3. Treino e afinação (5-Fold GridSearchCV só no treino) + controlo de sobreajustamento
+    # PASSO 3: Treina e afina Dummy, Regressão Logística e Random Forest em 5-Fold CV (`treino_info`)
+    # DE ONDE VEM: `src/modeling.py` -> devolve melhores pipelines (`models`) e métricas CV (`cv_results`)
     treino_info = treinar_e_afinar_modelos(X_train, y_train, seed=RANDOM_SEED)
     models = treino_info["models"]
     cv_results = treino_info["cv_results"]
 
-    # 4. Avaliação única no conjunto de teste isolado (20%, N=300)
+    # PASSO 4: Avalia uma única vez no teste isolado (`test_results_raw`) com corte padrão 0.50
+    # DE ONDE VEM: `src/evaluation.py` -> `avaliar_em_teste()`
     test_results_raw = avaliar_em_teste(models, X_test, y_test)
     test_results_json = {
         k: {m: v for m, v in vals.items() if m not in ("y_pred", "y_prob")}
         for k, vals in test_results_raw.items()
     }
 
-    # 5. Afinação de limiar via probabilidades OOF (apenas no treino!) e validação no teste
-    # PORQUÊ: Baixar o corte de 0.50 para 0.30 (ótimo F2 em CV) corta Falsos Negativos sem tocar no teste antes
+    # PASSO 5: Encontra o limiar ótimo (`limiar_info`, 0.30) apenas em CV via F2 e valida no teste
+    # PORQUÊ: Baixar o corte de 0.50 para 0.30 reduz falhas omitidas (FN: 16 -> 13) sem espreitar o teste
     limiar_info = otimizar_limiar_cv(models["Random Forest"], X_train, y_train, treino_info["cv"])
     rf_limiar_test_raw = avaliar_com_limiar_cv(
         models["Random Forest"], X_test, y_test, limiar_info["melhor_limiar_f2"]
     )
-    rf_limiar_test_json = {
-        k: v for k, v in rf_limiar_test_raw.items() if k not in ("y_pred", "y_prob")
-    }
+    rf_limiar_test_json = {k: v for k, v in rf_limiar_test_raw.items() if k not in ("y_pred", "y_prob")}
 
-    # 6. Análise de erros e Explicabilidade (XAI)
+    # PASSO 6: Analisa erros residuais (`error_analysis`) e gera pesos XAI globais (`xai_info`)
     error_analysis = analisar_erros(models, X_test, y_test)
     xai_info = calcular_xai(models, X_test, y_test, seed=RANDOM_SEED)
 
-    # 7. Inicializar Base de Conhecimento + Motor Contínuo no Servidor
+    # PASSO 7: Inicia a Base de Conhecimento (`kb`) + Motor Contínuo (`monitor`) e lê 6 logs simulados
     kb = KnowledgeBase(KNOWLEDGE_BASE_PATH)
     kb.reset_inicial()
-
     monitor = LogMonitorAI(
         model=models["Random Forest"],
         knowledge_base=kb,
@@ -145,11 +137,11 @@ def executar_pipeline_completo(gerar_figuras: bool = False) -> dict[str, Any]:
         limiar_decisao=limiar_info["melhor_limiar_f2"],
     )
     monitor.limpar_fila_desconhecidos()
-
     stream_producao = gerar_stream_producao()
     decisoes_fase1 = monitor.executar_monitorizacao_continua(stream_producao)
 
-    # 8. Análise Humana & Retreinamento Incremental com os logs desconhecidos guardados
+    # PASSO 8: Executa análise humana HITL sobre os desconhecidos (512, 618, 999) + Quality Gate
+    # DE ONDE VEM: `src/human_retraining.py` -> junta `df` + novos exemplos validados
     ciclo_hitl = CicloRetreinoHumano(knowledge_base=kb)
     retreino_res = ciclo_hitl.executar_ciclo_retreino(
         df_historico=df,
@@ -157,21 +149,16 @@ def executar_pipeline_completo(gerar_figuras: bool = False) -> dict[str, Any]:
         best_rf_params=treino_info["best_params"]["Random Forest"],
         seed=RANDOM_SEED,
     )
-
-    # Promover modelo retreinado e testar novamente o evento 512 (agora conhecido!)
-    # PORQUÊ: Só guarda/promove o novo modelo se o Quality Gate (Recall e F1 em CV) aprovar a atualização
     if retreino_res["aprovado_quality_gate"]:
         monitor.atualizar_modelo(retreino_res["modelo_retreinado"])
     joblib.dump(monitor.model, BEST_MODEL_PATH)
 
-    evento_512_repetido = dict(stream_producao[3])  # Código 512 (antes desconhecido)
-    evento_512_repetido["evento_id"] = "LIVE-2026-204-RECORRENTE"
+    # Testa reincidência do código 512 agora que foi aprendido pela engenharia
+    evento_512_repetido = {**stream_producao[3], "evento_id": "LIVE-2026-204-RECORRENTE"}
     decisao_pos_retreino = monitor.processar_evento(evento_512_repetido)
 
-    # 9. Geração de figuras desativada por omissão (ativável com gerar_figuras=True)
-    retreino_metrics = {
-        k: v for k, v in retreino_res.items() if k != "modelo_retreinado"
-    }
+    # PASSO 9: Geração de figuras desativada por omissão (ativável com `gerar_figuras=True`)
+    retreino_metrics = {k: v for k, v in retreino_res.items() if k != "modelo_retreinado"}
     figuras: dict[str, Path] = {}
     if gerar_figuras:
         figuras = gerar_todas_figuras(
@@ -191,7 +178,7 @@ def executar_pipeline_completo(gerar_figuras: bool = False) -> dict[str, Any]:
             rf_limiar_test=rf_limiar_test_raw,
         )
 
-    # 10. Guardar artefactos de métricas para reprodutibilidade e auditoria
+    # PASSO 10: Grava o sumário completo em JSON (`outputs/metrics/experiment_summary.json`)
     relatorio_metricas = {
         "auditoria_dataset": auditoria,
         "melhores_hiperparametros": treino_info["best_params"],
@@ -199,7 +186,14 @@ def executar_pipeline_completo(gerar_figuras: bool = False) -> dict[str, Any]:
         "overfitting_rf_sem_restricoes": {
             k: v
             for k, v in treino_info["unconstrained_rf"]["cv_metrics"].items()
-            if k in ("train_f1_mean", "cv_f1_mean", "overfitting_gap_f1", "train_accuracy_mean", "cv_accuracy_mean", "overfitting_gap_acc")
+            if k in (
+                "train_f1_mean",
+                "cv_f1_mean",
+                "overfitting_gap_f1",
+                "train_accuracy_mean",
+                "cv_accuracy_mean",
+                "overfitting_gap_acc",
+            )
         },
         "teste_isolado_20pct": test_results_json,
         "teste_isolado_limiar_otimizado": rf_limiar_test_json,
@@ -214,9 +208,7 @@ def executar_pipeline_completo(gerar_figuras: bool = False) -> dict[str, Any]:
             for k, v in figuras.items()
         },
     }
-
-    summary_path = METRICS_DIR / "experiment_summary.json"
-    summary_path.write_text(
+    (METRICS_DIR / "experiment_summary.json").write_text(
         json.dumps(relatorio_metricas, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
@@ -224,13 +216,15 @@ def executar_pipeline_completo(gerar_figuras: bool = False) -> dict[str, Any]:
 
 
 def main() -> None:
+    """Executa o pipeline completo e imprime o resumo das métricas e decisões no terminal."""
     res = executar_pipeline_completo()
+    aud = res["auditoria_dataset"]
     print("=" * 72)
     print("LOGSENTINEL IA — SUMÁRIO DE EXECUÇÃO REPRODUTÍVEL")
     print("=" * 72)
-    aud = res["auditoria_dataset"]
     print(f"Dataset: N={aud['n_registos']} | Nulos={aud['n_nulos']} | Falhas={aud['proporcao_falhas']*100:.1f}%")
     print(f"SHA-256 dataset: {aud['sha256'][:16]}...")
+
     print("\n--- Resultados Teste Isolado (20%) ---")
     for mod, m in res["teste_isolado_20pct"].items():
         print(
@@ -244,11 +238,13 @@ def main() -> None:
         f"Prec={opt['precision']:.4f} | Rec={opt['recall']:.4f} | F1={opt['f1']:.4f} | "
         f"F2={opt['f2']:.4f} | FN={opt['fn']} FP={opt['fp']}"
     )
+
     print("\n--- Controlo de Sobreajustamento (Gap F1 Treino - CV) ---")
     print(
         f"  RF Sem Restrições: gap={res['overfitting_rf_sem_restricoes']['overfitting_gap_f1']:.4f} | "
         f"RF Afinada: gap={res['validacao_cruzada_5fold']['Random Forest']['overfitting_gap_f1']:.4f}"
     )
+
     print("\n--- Motor Contínuo (Antes vs. Após Retreinamento HITL) ---")
     for d in res["decisoes_monitor_fase1"]:
         print(f"  {d['evento_id']} (cod={d['codigo_log']}, p={d['prob_falha']:.2f}) -> {d['acao']}")

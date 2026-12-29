@@ -1,17 +1,4 @@
-"""Módulo de Supervisão Humana (Human-in-the-Loop) e Retreinamento Incremental.
-
-Implementa o ciclo completo descrito para o sistema:
-1. Lê os logs desconhecidos guardados em `data/unknown_logs_queue.jsonl`.
-2. Recebe a análise dos engenheiros humanos (rótulo verificado `0`/`1`, causa raiz
-   e passos de solução para o utilizador final).
-3. Valida rigorosamente os novos dados contra envenenamento (Data Poisoning)
-   através de validação de esquema, limites físicos e registo SHA-256.
-4. Atualiza a Base de Conhecimento (`knowledge_base.json`) e incorpora os novos
-   exemplos no conjunto de treino.
-5. Retreina o pipeline Random Forest, valida em validação cruzada (quality gate)
-   e promove o novo modelo, comprovando que o erro antes desconhecido passa a ser
-   reconhecido e resolvido automaticamente junto do utilizador final.
-"""
+"""Módulo Human-in-the-Loop (HITL): validação anti-poisoning e retreinamento seguro."""
 
 from __future__ import annotations
 
@@ -25,6 +12,8 @@ import pandas as pd
 from sklearn.metrics import f1_score, recall_score
 from sklearn.model_selection import StratifiedKFold, cross_val_predict, cross_validate
 
+# DE ONDE VÊM: Constantes vêm de `config/settings.py`; KB de `src/knowledge_base.py`;
+# criação da RF de `src/modeling.py` e hash SHA-256 de `src/preprocessing.py`.
 from config.settings import (
     CV_FOLDS,
     FEATURE_COLUMNS,
@@ -39,7 +28,7 @@ from src.preprocessing import calcular_sha256
 
 
 class CicloRetreinoHumano:
-    """Orquestrador do ciclo de análise humana e retreinamento da IA."""
+    """Fecha o ciclo de aprendizagem: lê erros inéditos -> valida -> retreina -> Quality Gate."""
 
     def __init__(
         self,
@@ -52,22 +41,19 @@ class CicloRetreinoHumano:
         self.human_resolved_path = Path(human_resolved_path)
 
     def ler_fila_pendentes(self) -> list[dict[str, Any]]:
-        """Devolve todos os logs desconhecidos aguardando análise humana."""
+        """Lê de `unknown_logs_queue.jsonl` os logs que aguardam análise da equipa técnica."""
         if not self.unknown_logs_path.exists():
             return []
-        registos = []
         with self.unknown_logs_path.open("r", encoding="utf-8") as f:
-            for linha in f:
-                linha = linha.strip()
-                if linha:
-                    registos.append(json.loads(linha))
-        return registos
+            return [json.loads(linha.strip()) for linha in f if linha.strip()]
 
     @staticmethod
     def validar_registo_contra_envenenamento(registo: dict[str, Any]) -> None:
-        """Valida limites físicos e integridade antes de aceitar um registo no retreino."""
-        # PORQUÊ (Anti-Poisoning): Bloqueia ataques ou erros de preenchimento (ex.: RAM 999% ou hora 25)
-        # antes que contaminem os dados usados para retreinar o modelo de produção
+        """Trava dados corrompidos ou ataques de Data Poisoning antes do retreino.
+
+        DE ONDE VEM: Cada registo validado antes de entrar em `df_novos`.
+        PORQUÊ: Impede que RAM=999%, CPU negativo, hora=25 ou rótulo=2 estraguem o modelo.
+        """
         ram = float(registo["utilizacao_ram"])
         cpu = float(registo["carga_cpu"])
         warn = int(registo["freq_warnings_logs"])
@@ -93,17 +79,18 @@ class CicloRetreinoHumano:
         n_variacoes: int = 18,
         seed: int = RANDOM_SEED,
     ) -> list[dict[str, Any]]:
-        """Expande amostras validadas em laboratório/staging a partir do incidente analisado,
-        permitindo ao classificador generalizar o novo padrão sem depender de 1 único registo.
+        """Cria 18 variações controladas ao redor de um incidente inédito analisado por humanos.
+
+        PORQUÊ: 1 único registo perdido no meio de 1500 linhas não chega para a Random Forest
+        generalizar nem para dividir em 5 folds de CV. `zlib.crc32` torna o ruído determinístico.
         """
-        # PORQUÊ zlib.crc32: Garante semente fixa por código de log para que a expansão seja 100% reprodutível
-        rng = np.random.default_rng(
-            seed + (zlib.crc32(str(registo_base["codigo_log"]).encode("utf-8")) % 1000)
-        )
+        seed_codigo = seed + (zlib.crc32(str(registo_base["codigo_log"]).encode("utf-8")) % 1000)
+        rng = np.random.default_rng(seed_codigo)
+
         exemplos = []
         for idx in range(n_variacoes):
-            ram = float(np.clip(registo_base["utilizacao_ram"] + rng.normal(0, 4.5), 25.0, 99.5))
-            cpu = float(np.clip(registo_base["carga_cpu"] + rng.normal(0, 5.5), 15.0, 99.5))
+            ram = round(float(np.clip(registo_base["utilizacao_ram"] + rng.normal(0, 4.5), 25.0, 99.5)), 1)
+            cpu = round(float(np.clip(registo_base["carga_cpu"] + rng.normal(0, 5.5), 15.0, 99.5)), 1)
             warn = int(np.clip(registo_base["freq_warnings_logs"] + rng.integers(-3, 4), 1, 28))
             hora = int((registo_base["hora_atualizacao"] + rng.integers(-2, 3)) % 24)
             dia = int(rng.integers(0, 7))
@@ -114,8 +101,8 @@ class CicloRetreinoHumano:
                     "utilizador_final": registo_base.get("utilizador_final", "suporte@empresa.pt"),
                     "hora_atualizacao": hora,
                     "dia_semana": dia,
-                    "utilizacao_ram": round(ram, 1),
-                    "carga_cpu": round(cpu, 1),
+                    "utilizacao_ram": ram,
+                    "carga_cpu": cpu,
                     "freq_warnings_logs": warn,
                     "codigo_log": str(registo_base["codigo_log"]),
                     "mensagem_log": registo_base.get("mensagem_log", ""),
@@ -124,18 +111,13 @@ class CicloRetreinoHumano:
             )
         return exemplos
 
-    def executar_ciclo_retreino(
+    def _preparar_novos_registos(
         self,
-        df_historico: pd.DataFrame,
+        pendentes: list[dict[str, Any]],
         resolucoes_humanas: dict[str, dict[str, Any]],
-        best_rf_params: dict[str, Any],
-        seed: int = RANDOM_SEED,
-    ) -> dict[str, Any]:
-        """Executa o fluxo completo de análise humana, atualização da KB e retreinamento."""
-        pendentes = self.ler_fila_pendentes()
-        if not pendentes:
-            raise RuntimeError("Não existem logs desconhecidos pendentes para analisar.")
-
+        seed: int,
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        """Atualiza a KB com soluções humanas e valida todos os novos registos anti-poisoning."""
         novos_registos: list[dict[str, Any]] = []
         codigos_aprendidos: list[str] = []
 
@@ -147,7 +129,7 @@ class CicloRetreinoHumano:
             res = resolucoes_humanas[cod]
             alvo_confirmado = int(res["estado_confirmado"])
 
-            # 1. Atualizar Base de Conhecimento caso exista nova solução associada
+            # Grava na Base de Conhecimento se for um erro novo com passos práticos
             if not self.kb.erro_conhecido(cod) and res.get("passos_solucao"):
                 self.kb.registar_solucao_humana(
                     codigo_log=cod,
@@ -159,7 +141,6 @@ class CicloRetreinoHumano:
                 )
                 codigos_aprendidos.append(cod)
 
-            # 2. Registar o incidente real + variações validadas pela equipa técnica
             reg_validado = {
                 "evento_id": reg["evento_id"],
                 "servidor_id": reg["servidor_id"],
@@ -176,7 +157,6 @@ class CicloRetreinoHumano:
             self.validar_registo_contra_envenenamento(reg_validado)
             novos_registos.append(reg_validado)
 
-            # Gera variações validadas de laboratório para aprendizagem estatística robusta
             if res.get("gerar_variacoes_staging", True):
                 for var in self.gerar_exemplos_sinteticos_do_novo_erro(
                     reg_validado, estado_confirmado=alvo_confirmado, seed=seed
@@ -184,36 +164,54 @@ class CicloRetreinoHumano:
                     self.validar_registo_contra_envenenamento(var)
                     novos_registos.append(var)
 
+        return novos_registos, codigos_aprendidos
+
+    def executar_ciclo_retreino(
+        self,
+        df_historico: pd.DataFrame,
+        resolucoes_humanas: dict[str, dict[str, Any]],
+        best_rf_params: dict[str, Any],
+        seed: int = RANDOM_SEED,
+    ) -> dict[str, Any]:
+        """Executa análise humana, retreino CV, Quality Gate e validação out-of-fold.
+
+        DE ONDE VÊM:
+        - `df_historico`: os 1500 logs iniciais de `logs_servidor.csv`.
+        - `resolucoes_humanas`: respostas dos engenheiros para os códigos desconhecidos na fila.
+        - `best_rf_params`: melhores hiperparâmetros vindos de `treinar_e_afinar_modelos()` (`src/modeling.py`).
+        """
+        pendentes = self.ler_fila_pendentes()
+        if not pendentes:
+            raise RuntimeError("Não existem logs desconhecidos pendentes para analisar.")
+
+        novos_registos, codigos_aprendidos = self._preparar_novos_registos(
+            pendentes=pendentes, resolucoes_humanas=resolucoes_humanas, seed=seed
+        )
+
+        # Persiste os registos validados por humanos em CSV para auditoria e SHA-256
         df_novos = pd.DataFrame(novos_registos)
         self.human_resolved_path.parent.mkdir(parents=True, exist_ok=True)
         df_novos.to_csv(self.human_resolved_path, index=False)
 
-        # Combina dataset histórico com novos dados validados
-        df_expandido = pd.concat(
-            [
-                df_historico[FEATURE_COLUMNS + [TARGET_COLUMN]].assign(
-                    codigo_log=lambda d: d["codigo_log"].astype(str)
-                ),
-                df_novos[FEATURE_COLUMNS + [TARGET_COLUMN]].assign(
-                    codigo_log=lambda d: d["codigo_log"].astype(str)
-                ),
-            ],
-            ignore_index=True,
-        )
+        # Junta os dados históricos originais + os novos exemplos validados
+        cols = FEATURE_COLUMNS + [TARGET_COLUMN]
+        df_hist_clean = df_historico[cols].assign(codigo_log=lambda d: d["codigo_log"].astype(str))
+        df_novos_clean = df_novos[cols].assign(codigo_log=lambda d: d["codigo_log"].astype(str))
+        df_expandido = pd.concat([df_hist_clean, df_novos_clean], ignore_index=True)
 
-        # Avaliação CV antes vs depois
         cv = StratifiedKFold(n_splits=CV_FOLDS, shuffle=True, random_state=seed)
+        # Remove o prefixo "clf__" vindo do GridSearchCV para passar direto ao RandomForestClassifier
         rf_params_clean = {k.replace("clf__", ""): v for k, v in best_rf_params.items()}
 
-        modelo_anterior = criar_pipeline_random_forest(seed=seed, **rf_params_clean)
-        X_hist = df_historico[FEATURE_COLUMNS].assign(codigo_log=lambda d: d["codigo_log"].astype(str))
-        y_hist = df_historico[TARGET_COLUMN].astype(int)
-        cv_antes = cross_validate(modelo_anterior, X_hist, y_hist, cv=cv, scoring=SCORING_METRICS, n_jobs=1)
-        modelo_anterior.fit(X_hist, y_hist)
+        # Avalia em 5-Fold CV ANTES vs DEPOIS de incorporar os novos dados
+        X_hist, y_hist = df_hist_clean[FEATURE_COLUMNS], df_hist_clean[TARGET_COLUMN].astype(int)
+        cv_antes = cross_validate(
+            criar_pipeline_random_forest(seed=seed, **rf_params_clean),
+            X_hist, y_hist, cv=cv, scoring=SCORING_METRICS, n_jobs=1,
+        )
 
+        X_exp, y_exp = df_expandido[FEATURE_COLUMNS], df_expandido[TARGET_COLUMN].astype(int)
         modelo_novo = criar_pipeline_random_forest(seed=seed, **rf_params_clean)
-        X_exp = df_expandido[FEATURE_COLUMNS]
-        y_exp = df_expandido[TARGET_COLUMN].astype(int)
         cv_depois = cross_validate(modelo_novo, X_exp, y_exp, cv=cv, scoring=SCORING_METRICS, n_jobs=1)
         modelo_novo.fit(X_exp, y_exp)
 
@@ -222,28 +220,16 @@ class CicloRetreinoHumano:
         f1_antes = float(np.mean(cv_antes["test_f1"]))
         f1_depois = float(np.mean(cv_depois["test_f1"]))
 
-        # Quality Gate: impedir regressão de desempenho após retreinamento
-        # PORQUÊ: Só promove o modelo novo se não perder mais de 1.5 pp no Recall nem no F1 em 5-Fold CV
-        aprovado_quality_gate = (recall_depois >= recall_antes - 0.015) and (
-            f1_depois >= f1_antes - 0.015
-        )
+        # PORQUÊ Quality Gate: Só promove o modelo se não piorar Recall nem F1 acima de 1.5 pp
+        aprovado_quality_gate = (recall_depois >= recall_antes - 0.015) and (f1_depois >= f1_antes - 0.015)
 
-        # Validação cruzada out-of-fold rigorosa nos novos códigos após retreinamento (zero in-sample leakage)
-        # PORQUÊ out-of-fold: Prova que os novos códigos (ex.: 512/707) são previstos quando NÃO estão no fold de treino
-        oof_preds_exp = cross_val_predict(
-            criar_pipeline_random_forest(seed=seed, **rf_params_clean),
-            X_exp,
-            y_exp,
-            cv=cv,
-            n_jobs=1,
+        # Prova honesta (out-of-fold): mede se cada novo registo é bem previsto sem estar no treino do fold
+        oof_preds = cross_val_predict(
+            criar_pipeline_random_forest(seed=seed, **rf_params_clean), X_exp, y_exp, cv=cv, n_jobs=1
         )
-        n_hist = len(df_historico)
-        oof_novos = oof_preds_exp[n_hist:]
+        oof_novos = oof_preds[len(df_historico):]
         y_novos_eval = df_novos[TARGET_COLUMN].astype(int)
-        recall_novos_depois = float(recall_score(y_novos_eval, oof_novos, zero_division=0))
-        f1_novos_depois = float(f1_score(y_novos_eval, oof_novos, zero_division=0))
 
-        # Limpa fila após processamento completo
         if aprovado_quality_gate and self.unknown_logs_path.exists():
             self.unknown_logs_path.write_text("", encoding="utf-8")
 
@@ -256,9 +242,9 @@ class CicloRetreinoHumano:
             "recall_cv_depois": round(recall_depois, 4),
             "f1_cv_antes": round(f1_antes, 4),
             "f1_cv_depois": round(f1_depois, 4),
-            "cobertura_novos_antes": 0.0,  # Antes do ciclo humano, códigos inéditos não existiam na KB (0% automação direta)
-            "cobertura_novos_depois": round(recall_novos_depois, 4),
-            "f1_novos_depois": round(f1_novos_depois, 4),
+            "cobertura_novos_antes": 0.0,
+            "cobertura_novos_depois": round(float(recall_score(y_novos_eval, oof_novos, zero_division=0)), 4),
+            "f1_novos_depois": round(float(f1_score(y_novos_eval, oof_novos, zero_division=0)), 4),
             "avaliacao_novos_codigos_metodo": "out_of_fold_5fold_cv",
             "aprovado_quality_gate": aprovado_quality_gate,
             "modelo_retreinado": modelo_novo,

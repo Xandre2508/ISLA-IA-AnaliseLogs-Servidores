@@ -1,13 +1,4 @@
-"""Motor contínuo de análise de logs de servidor (LogMonitorAI).
-
-Simula e executa a monitorização contínua no servidor:
-- Se ocorrer um erro conhecido e o modelo tiver confiança suficiente:
-  entra diretamente em contacto com o utilizador final e apresenta a solução adquirida.
-- Se ocorrer um erro desconhecido (código não catalogado na Base de Conhecimento)
-  ou uma previsão incerta na zona cinzenta: guarda integralmente os logs para
-  análise humana e envia alerta à equipa de engenharia para posterior retreinamento.
-- Se o evento for normal: regista apenas telemetria de auditoria (sem incomodar o utilizador).
-"""
+"""Motor contínuo de análise de logs de servidor (LogMonitorAI)."""
 
 from __future__ import annotations
 
@@ -20,6 +11,10 @@ from typing import Any
 import pandas as pd
 from sklearn.pipeline import Pipeline
 
+# DE ONDE VÊM:
+# - Caminhos e limiares padrão vêm de `config/settings.py`
+# - `explicar_evento_local` vem de `src/evaluation.py` (gera fatores XAI por evento)
+# - `KnowledgeBase` vem de `src/knowledge_base.py` (guarda soluções conhecidas)
 from config.settings import (
     AUDIT_LOG_PATH,
     FEATURE_COLUMNS,
@@ -33,13 +28,20 @@ from src.knowledge_base import KnowledgeBase
 
 
 def _hash_evento(evento: dict[str, Any]) -> str:
-    """Gera hash SHA-256 determinístico do payload de log para auditoria e integridade."""
+    """Cria hash SHA-256 determinístico do evento para auditoria e prova de integridade."""
     canonical = json.dumps(evento, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _escrever_jsonl(caminho: Path, registo: dict[str, Any]) -> None:
+    """Adiciona uma linha JSON ao ficheiro `.jsonl` indicado (helper partilhado)."""
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    with caminho.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(registo, ensure_ascii=False) + "\n")
+
+
 class LogMonitorAI:
-    """Agente de IA contínuo para análise de logs e triagem inteligente."""
+    """Agente contínuo que classifica logs em tempo real e decide entre 3 ações."""
 
     def __init__(
         self,
@@ -51,6 +53,11 @@ class LogMonitorAI:
         unknown_logs_path: Path = UNKNOWN_LOGS_PATH,
         audit_log_path: Path = AUDIT_LOG_PATH,
     ) -> None:
+        # DE ONDE VÊM:
+        # - `model`: Pipeline Random Forest treinado em `src/modeling.py`
+        # - `knowledge_base`: Instância de `KnowledgeBase` (`data/knowledge_base.json`)
+        # - `xai_info`: Importância global calculada por `calcular_xai()` em `src/evaluation.py`
+        # - `limiar_decisao`: Corte operacional (0.30 afinado em CV pelo F2-Score)
         self.model = model
         self.kb = knowledge_base
         self.xai_info = xai_info
@@ -60,32 +67,25 @@ class LogMonitorAI:
         self.audit_log_path = Path(audit_log_path)
 
     def atualizar_modelo(self, novo_modelo: Pipeline) -> None:
-        """Promove um modelo retreinado para produção sem reiniciar o serviço."""
+        """Substitui o modelo ativo em memória após retreinamento aprovado no Quality Gate."""
         self.model = novo_modelo
 
     def limpar_fila_desconhecidos(self) -> None:
-        """Limpa a fila de logs desconhecidos (útil antes de uma nova execução limpa)."""
+        """Remove a fila de logs desconhecidos antes de iniciar uma execução limpa."""
         if self.unknown_logs_path.exists():
             self.unknown_logs_path.unlink()
 
-    def _guardar_log_desconhecido(self, registo: dict[str, Any]) -> None:
-        self.unknown_logs_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.unknown_logs_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(registo, ensure_ascii=False) + "\n")
-
-    def _registar_auditoria(self, registo: dict[str, Any]) -> None:
-        self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.audit_log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(registo, ensure_ascii=False) + "\n")
-
     def processar_evento(self, evento: dict[str, Any]) -> dict[str, Any]:
-        """Analisa um evento individual de log/telemetria e decide a ação operacional."""
-        df_evento = pd.DataFrame(
-            [{col: evento[col] for col in FEATURE_COLUMNS}]
-        )
+        """Analisa um log recebido no servidor e escolhe 1 de 3 vias operacionais.
+
+        DE ONDE VEM: `evento` chega do stream de produção (`gerar_stream_producao()` ou demo).
+        PORQUÊ: Separa eventos de rotina, erros já conhecidos (XAI + solução) e erros inéditos (HITL).
+        """
+        # 1. Prepara linha com as 6 variáveis de entrada (`FEATURE_COLUMNS`) para o Pipeline
+        df_evento = pd.DataFrame([{col: evento[col] for col in FEATURE_COLUMNS}])
         df_evento["codigo_log"] = df_evento["codigo_log"].astype(str)
 
-        # 1) Pede à IA a probabilidade de falha [0.0 a 1.0], 2) vê se o código existe na KB, 3) gera razões XAI
+        # 2. IA calcula probabilidade de falha [0.0 a 1.0], verifica a KB e gera razões XAI locais
         prob_falha = float(self.model.predict_proba(df_evento)[0, 1])
         codigo = str(evento["codigo_log"])
         conhecido_kb = self.kb.erro_conhecido(codigo)
@@ -93,42 +93,40 @@ class LogMonitorAI:
         destinatario = str(evento.get("utilizador_final", "utilizador@empresa.pt"))
 
         na_zona_incerta = self.incerteza_min <= prob_falha < self.incerteza_max
-        indica_erro_nao_rotina = codigo != "100"
+        erro_novo_suspeito = not conhecido_kb and (codigo != "100" or prob_falha >= self.incerteza_min)
+        conhecido_incerto = conhecido_kb and na_zona_incerta and prob_falha < self.limiar_decisao
 
-        # Ramo 1: Padrão Desconhecido (código não está na KB e há suspeita/erro, ou zona incerta)
-        # PORQUÊ (EU AI Act Art. 14 - Supervisão Humana): O agente NUNCA inventa passos para códigos inéditos;
-        # preserva o evento com SHA-256 em unknown_logs_queue.jsonl e alerta a equipa técnica
-        if (not conhecido_kb and (indica_erro_nao_rotina or prob_falha >= self.incerteza_min)) or (
-            conhecido_kb and na_zona_incerta and prob_falha < self.limiar_decisao
-        ):
+        # RAMO 1: Código desconhecido ou previsão incerta -> NÃO inventa resposta! Guarda log e alerta equipa
+        if erro_novo_suspeito or conhecido_incerto:
             acao = "ESCALADO_HUMANO_LOG_GUARDADO"
-            motivo_escalamento = (
+            motivo = (
                 f"Código '{codigo}' sem solução adquirida na Base de Conhecimento."
                 if not conhecido_kb
                 else f"Probabilidade na zona cinzenta ({prob_falha:.1%}) — requer validação humana."
             )
-            registo_desconhecido = {
-                "evento_id": evento.get("evento_id"),
-                "timestamp": evento.get("timestamp")
-                or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-                "servidor_id": evento.get("servidor_id"),
-                "utilizador_final": destinatario,
-                "hora_atualizacao": int(evento["hora_atualizacao"]),
-                "dia_semana": int(evento["dia_semana"]),
-                "utilizacao_ram": float(evento["utilizacao_ram"]),
-                "carga_cpu": float(evento["carga_cpu"]),
-                "freq_warnings_logs": int(evento["freq_warnings_logs"]),
-                "codigo_log": codigo,
-                "mensagem_log": evento.get("mensagem_log", ""),
-                "prob_falha_ia": round(prob_falha, 4),
-                "explicacao_xai": explicacao_xai,
-                "motivo_escalamento": motivo_escalamento,
-                "sha256_payload": _hash_evento(evento),
-                "estado_revisao": "PENDENTE_ANALISE_HUMANA",
-            }
-            self._guardar_log_desconhecido(registo_desconhecido)
-
-            resposta = {
+            _escrever_jsonl(
+                self.unknown_logs_path,
+                {
+                    "evento_id": evento.get("evento_id"),
+                    "timestamp": evento.get("timestamp")
+                    or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                    "servidor_id": evento.get("servidor_id"),
+                    "utilizador_final": destinatario,
+                    "hora_atualizacao": int(evento["hora_atualizacao"]),
+                    "dia_semana": int(evento["dia_semana"]),
+                    "utilizacao_ram": float(evento["utilizacao_ram"]),
+                    "carga_cpu": float(evento["carga_cpu"]),
+                    "freq_warnings_logs": int(evento["freq_warnings_logs"]),
+                    "codigo_log": codigo,
+                    "mensagem_log": evento.get("mensagem_log", ""),
+                    "prob_falha_ia": round(prob_falha, 4),
+                    "explicacao_xai": explicacao_xai,
+                    "motivo_escalamento": motivo,
+                    "sha256_payload": _hash_evento(evento),
+                    "estado_revisao": "PENDENTE_ANALISE_HUMANA",
+                },
+            )
+            resposta: dict[str, Any] = {
                 "evento_id": evento.get("evento_id"),
                 "codigo_log": codigo,
                 "prob_falha": round(prob_falha, 4),
@@ -139,14 +137,13 @@ class LogMonitorAI:
                     "O log foi guardado e encaminhado para a nossa equipa técnica analisar a solução."
                 ),
                 "notificacao_equipa_humana": (
-                    f"[ALERTA ENGENHARIA] Evento {evento.get('evento_id')} ({motivo_escalamento}) "
+                    f"[ALERTA ENGENHARIA] Evento {evento.get('evento_id')} ({motivo}) "
                     f"guardado em {self.unknown_logs_path.name}. Fatores XAI: {'; '.join(explicacao_xai)}."
                 ),
                 "explicacao_xai": explicacao_xai,
             }
 
-        # Ramo 2: Erro Conhecido detetado com confiança -> Contacto imediato ao Utilizador Final
-        # O QUE FAZ: Junta a previsão da IA (prob_falha + XAI) com o procedimento validado da Base de Conhecimento
+        # RAMO 2: Erro está na KB e probabilidade >= limiar -> envia solução XAI ao utilizador final
         elif conhecido_kb and prob_falha >= self.limiar_decisao:
             acao = "SOLUCAO_ENVIADA_UTILIZADOR_FINAL"
             sol = self.kb.obter_solucao(codigo)
@@ -168,8 +165,7 @@ class LogMonitorAI:
                 "explicacao_xai": explicacao_xai,
             }
 
-        # Ramo 3: Operação Normal (código 100 e probabilidade abaixo do limiar)
-        # PORQUÊ: Evita fadiga de alertas — eventos normais não incomodam o utilizador, ficam só auditados
+        # RAMO 3: Operação Normal -> regista apenas auditoria (sem incomodar o utilizador)
         else:
             acao = "OPERACAO_NORMAL_MONITORIZADA"
             resposta = {
@@ -182,19 +178,19 @@ class LogMonitorAI:
                 "explicacao_xai": explicacao_xai,
             }
 
-        self._registar_auditoria(
+        # Regista sempre a decisão em `monitor_audit.jsonl` (conformidade EU AI Act Art. 12.º)
+        _escrever_jsonl(
+            self.audit_log_path,
             {
                 "evento_id": resposta["evento_id"],
                 "codigo_log": codigo,
                 "prob_falha": resposta["prob_falha"],
                 "acao": acao,
                 "timestamp_decisao": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-            }
+            },
         )
         return resposta
 
-    def executar_monitorizacao_continua(
-        self, stream_eventos: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
-        """Processa sequencialmente um fluxo contínuo de logs de servidor."""
+    def executar_monitorizacao_continua(self, stream_eventos: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Processa sequencialmente uma lista de eventos de servidor (`stream_eventos`)."""
         return [self.processar_evento(ev) for ev in stream_eventos]

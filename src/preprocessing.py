@@ -1,12 +1,4 @@
-"""Módulo de auditoria, preparação de dados e construção de pipelines sem fuga de informação.
-
-Responsabilidades:
-- Validação de integridade, valores nulos, tipos, intervalos e hash SHA-256 (segurança).
-- Divisão estratificada Treino/Teste (80%/20%) preservando a proporção de falhas.
-- Construção de `ColumnTransformer` com `StandardScaler` para atributos numéricos
-  e `OneHotEncoder(handle_unknown="ignore")` para `codigo_log`, permitindo ao
-  sistema lidar com códigos de erro inéditos em produção sem falhar.
-"""
+"""Módulo de auditoria, divisão Treino/Teste e pré-processamento sem fuga de dados."""
 
 from __future__ import annotations
 
@@ -19,6 +11,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
+# DE ONDE VÊM: config/settings.py define as colunas de entrada, o alvo (estado_servidor), a % de teste e a seed
 from config.settings import (
     CATEGORICAL_FEATURES,
     FEATURE_COLUMNS,
@@ -30,8 +23,11 @@ from config.settings import (
 
 
 def calcular_sha256(file_path: Path) -> str:
-    """Calcula a assinatura criptográfica SHA-256 de um ficheiro de dados."""
-    # PORQUÊ: Garante que o ficheiro não foi corrompido nem adulterado antes de treinar a IA
+    """Calcula a assinatura criptográfica SHA-256 de um ficheiro.
+
+    DE ONDE VEM: `file_path` vem de `DATASET_PATH` (`logs_servidor.csv`) ou `HUMAN_RESOLVED_PATH`.
+    PORQUÊ: Prova que o ficheiro não foi corrompido nem alterado antes de treinar a IA.
+    """
     digest = hashlib.sha256()
     with file_path.open("rb") as f:
         for chunk in iter(lambda: f.read(8192), b""):
@@ -40,50 +36,39 @@ def calcular_sha256(file_path: Path) -> str:
 
 
 def auditar_dataset(df: pd.DataFrame, source_path: Path | None = None) -> dict[str, Any]:
-    """Executa uma auditoria de qualidade e governança ao dataset de logs."""
-    missing_cols = [c for c in FEATURE_COLUMNS + [TARGET_COLUMN] if c not in df.columns]
-    if missing_cols:
-        raise ValueError(f"Colunas obrigatórias em falta no dataset: {missing_cols}")
+    """Verifica qualidade, valores nulos, limites físicos e integridade do dataset.
 
-    n_registos = int(len(df))
-    n_nulos = int(df[FEATURE_COLUMNS + [TARGET_COLUMN]].isna().sum().sum())
-    n_duplicados_features = int(df.duplicated(subset=FEATURE_COLUMNS).sum())
+    DE ONDE VEM: `df` é o DataFrame carregado ou gerado por `gerar_dataset_historico()`.
+    PORQUÊ: Garante qualidade dos dados antes da modelação (fase Data Understanding do CRISP-DM).
+    """
+    colunas_em_falta = [c for c in FEATURE_COLUMNS + [TARGET_COLUMN] if c not in df.columns]
+    if colunas_em_falta:
+        raise ValueError(f"Colunas obrigatórias em falta no dataset: {colunas_em_falta}")
+
+    # Verifica se os sensores físicos estão dentro dos limites plausíveis
+    ram_ok = ((df["utilizacao_ram"] >= 0.0) & (df["utilizacao_ram"] <= 100.0)).all()
+    cpu_ok = ((df["carga_cpu"] >= 0.0) & (df["carga_cpu"] <= 100.0)).all()
+    warn_ok = ((df["freq_warnings_logs"] >= 0) & (df["freq_warnings_logs"] <= 200)).all()
+    tempo_ok = (
+        ((df["hora_atualizacao"] >= 0) & (df["hora_atualizacao"] <= 23)).all()
+        and ((df["dia_semana"] >= 0) & (df["dia_semana"] <= 6)).all()
+    )
+    alvo_ok = df[TARGET_COLUMN].isin([0, 1]).all()
 
     dist_classes = df[TARGET_COLUMN].value_counts().sort_index().to_dict()
-    proporcao_falhas = float(df[TARGET_COLUMN].mean())
-    # Valida sanidade física (ex.: RAM/CPU entre 0-100%, horas 0-23) antes de aceitar os dados
-    limites_validos = bool(
-        ((df["utilizacao_ram"] >= 0.0) & (df["utilizacao_ram"] <= 100.0)).all()
-        and ((df["carga_cpu"] >= 0.0) & (df["carga_cpu"] <= 100.0)).all()
-        and ((df["freq_warnings_logs"] >= 0) & (df["freq_warnings_logs"] <= 200)).all()
-        and ((df["hora_atualizacao"] >= 0) & (df["hora_atualizacao"] <= 23)).all()
-        and ((df["dia_semana"] >= 0) & (df["dia_semana"] <= 6)).all()
-        and df[TARGET_COLUMN].isin([0, 1]).all()
-    )
-
-    estatisticas = {
-        "n_registos": n_registos,
-        "n_nulos": n_nulos,
-        "n_duplicados_features": n_duplicados_features,
-        "limites_fisicos_validos": limites_validos,
+    return {
+        "n_registos": int(len(df)),
+        "n_nulos": int(df[FEATURE_COLUMNS + [TARGET_COLUMN]].isna().sum().sum()),
+        "n_duplicados_features": int(df.duplicated(subset=FEATURE_COLUMNS).sum()),
+        "limites_fisicos_validos": bool(ram_ok and cpu_ok and warn_ok and tempo_ok and alvo_ok),
         "distribuicao_classes": {str(k): int(v) for k, v in dist_classes.items()},
-        "proporcao_falhas": round(proporcao_falhas, 4),
+        "proporcao_falhas": round(float(df[TARGET_COLUMN].mean()), 4),
         "codigos_log_distintos": sorted(df["codigo_log"].astype(str).unique().tolist()),
-        "ram_min_max": [
-            float(df["utilizacao_ram"].min()),
-            float(df["utilizacao_ram"].max()),
-        ],
-        "cpu_min_max": [
-            float(df["carga_cpu"].min()),
-            float(df["carga_cpu"].max()),
-        ],
-        "warnings_min_max": [
-            int(df["freq_warnings_logs"].min()),
-            int(df["freq_warnings_logs"].max()),
-        ],
+        "ram_min_max": [float(df["utilizacao_ram"].min()), float(df["utilizacao_ram"].max())],
+        "cpu_min_max": [float(df["carga_cpu"].min()), float(df["carga_cpu"].max())],
+        "warnings_min_max": [int(df["freq_warnings_logs"].min()), int(df["freq_warnings_logs"].max())],
         "sha256": calcular_sha256(source_path) if source_path and source_path.exists() else None,
     }
-    return estatisticas
 
 
 def carregar_e_dividir_dados(
@@ -91,15 +76,21 @@ def carregar_e_dividir_dados(
     test_size: float = TEST_SIZE,
     seed: int = RANDOM_SEED,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series, pd.DataFrame]:
-    """Carrega o CSV, normaliza tipos e efetua divisão estratificada 80/20."""
-    # O QUE FAZ: Lê `codigo_log` como texto (categoria) e não como inteiro numérico
+    """Lê o CSV histórico e divide-o em Treino (80%) e Teste Isolado (20%).
+
+    DE ONDE VÊM:
+    - `csv_path` vem de `DATASET_PATH` (`logs_servidor.csv`).
+    - `test_size` (0.20) e `seed` (42) vêm de `config/settings.py`.
+    - `X` fica com as 6 `FEATURE_COLUMNS` e `y` com a coluna alvo `TARGET_COLUMN` (`estado_servidor`).
+    """
+    # O QUE FAZ: Força `codigo_log` a texto para não ser interpretado como quantidade numérica
     df = pd.read_csv(csv_path, dtype={"codigo_log": str})
     df["codigo_log"] = df["codigo_log"].astype(str)
 
     X = df[FEATURE_COLUMNS].copy()
     y = df[TARGET_COLUMN].astype(int).copy()
 
-    # PORQUÊ stratify=y: Como só ~21.7% são falhas (classes desbalanceadas), garante a mesma proporção nos 1200 treino e 300 teste
+    # PORQUÊ `stratify=y`: Mantém a mesma proporção de falhas (~21.7%) no treino (1200) e no teste (300)
     X_train, X_test, y_train, y_test = train_test_split(
         X,
         y,
@@ -111,17 +102,18 @@ def carregar_e_dividir_dados(
 
 
 def criar_preprocessador(scale_numeric: bool = True) -> ColumnTransformer:
-    """Cria o ColumnTransformer hermético (sem data leakage).
+    """Constrói o pré-processador de colunas (`ColumnTransformer`) sem fuga de dados.
 
-    - Variáveis numéricas: StandardScaler (quando `scale_numeric=True`) ou passthrough.
-    - Variável categórica `codigo_log`: OneHotEncoder(handle_unknown="ignore")
-      para codificar corretamente os códigos de erro sem assumir ordem numérica
-      e permitir lidar com códigos inéditos durante monitorização contínua.
+    DE ONDE VÊM:
+    - `NUMERIC_FEATURES` (hora, dia, RAM, CPU, warnings) e `CATEGORICAL_FEATURES` (`codigo_log`) vêm de `config/settings.py`.
+    - `scale_numeric` vem de `src/modeling.py` (`True` para Logística/Dummy, `False` para Random Forest).
+
+    PORQUÊ:
+    - Aplicado dentro do `Pipeline`, calcula médias/desvios APENAS no fold de treino (zero data leakage).
+    - `OneHotEncoder(handle_unknown='ignore')` transforma códigos de erro em binário 0/1 sem inventar
+      ordem numérica (ex.: 999 > 100) e evita erros em produção quando aparece um código novo (ex.: 512).
     """
-    # PORQUÊ ColumnTransformer: Ajusta médias/desvios APENAS em cada fold de treino dentro do Pipeline (zero fuga de dados)
-    # Regressão Logística precisa de StandardScaler; Random Forest não precisa (passthrough)
     num_transformer = StandardScaler() if scale_numeric else "passthrough"
-    # PORQUÊ handle_unknown="ignore": Impede erro fatal em produção quando aparece um código nunca visto (ex.: 512 ou 707)
     cat_transformer = OneHotEncoder(handle_unknown="ignore", sparse_output=False)
 
     return ColumnTransformer(
